@@ -27,6 +27,8 @@ class settings : public QWidget {
    signals:
     /// @brief Announces that the ChickPix editor successfully synced its pending settings.
     void chickPixChanged();
+    /// @brief Announces a successfully saved Dark Mode selection.
+    void darkModeChanged(bool enabled);
     void gameDirectoryChanged(const QString& directory);
     void backToLibraryRequested();
 

@@ -1,5 +1,8 @@
 #include "LauncherWindow.h"
 
+#include <QApplication>
+#include <QFile>
+#include <QRegularExpression>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEvent>
@@ -29,6 +32,11 @@ const int INSTANCE_WIDTH = 146;
 const int INSTANCE_HEIGHT = 162;
 
 namespace {
+// Launcher windows share one QApplication appearance. Capture it until the last window closes.
+QString lightStyle;
+QPalette lightPalette;
+int launcherWindowCount = 0;
+
 enum InstanceItemRole {
     InstanceNameRole = Qt::UserRole,
     InstanceModdedRole,
@@ -72,7 +80,12 @@ LauncherWindow::LauncherWindow(const QString& configFile, QWidget* parent)
       instances_(InstanceStore::rootForConfig(configFile)),
       ui_(std::make_unique<Ui::LauncherWindow>()) {
     Q_INIT_RESOURCE(resources);
+    if (launcherWindowCount++ == 0) {
+        lightStyle = qApp->styleSheet();
+        lightPalette = qApp->palette();
+    }
     ui_->setupUi(this);
+    applyDarkMode(config_.darkModeEnabled());
     auto* library = takeCentralWidget();
     auto* pages = new QStackedWidget;
     pages->setObjectName("pages");
@@ -110,7 +123,12 @@ LauncherWindow::LauncherWindow(const QString& configFile, QWidget* parent)
     refreshFarmPackOverlay();
 }
 
-LauncherWindow::~LauncherWindow() = default;
+LauncherWindow::~LauncherWindow() {
+    if (--launcherWindowCount == 0) {
+        qApp->setPalette(lightPalette);
+        qApp->setStyleSheet(lightStyle);
+    }
+}
 
 void LauncherWindow::connectSignals() {
     connect(ui_->settings, &QPushButton::clicked, this, &LauncherWindow::openSettingsWindow);
@@ -135,6 +153,66 @@ void LauncherWindow::connectSignals() {
     connect(ui_->instances, &QListWidget::itemActivated, this, [this] { openInstanceWindow(); });
     connect(ui_->instances, &QListWidget::itemDoubleClicked, this,
             [this] { openInstanceWindow(); });
+}
+
+void LauncherWindow::applyDarkMode(bool enabled) {
+    if (!enabled) {
+        qApp->setPalette(lightPalette);
+        qApp->setStyleSheet(lightStyle);
+        return;
+    }
+    QString style = lightStyle;
+    if (style.isEmpty()) {
+        QFile file(":/ui/style.qss");
+        if (file.open(QIODevice::ReadOnly)) style = QString::fromUtf8(file.readAll());
+    }
+    // Transform the existing theme colors together so selector specificity stays intact.
+    const QRegularExpression colors("#[0-9a-fA-F]{6}\\b");
+    auto matches = colors.globalMatch(style);
+    QList<QPair<QString, QString>> replacements;
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        const auto prefix = style.left(match.capturedStart());
+        const auto propertyStart = qMax(prefix.lastIndexOf(';'), prefix.lastIndexOf('{'));
+        const auto property = prefix.mid(propertyStart + 1).trimmed();
+        const auto selectorEnd = prefix.lastIndexOf('{');
+        const auto selectorStart = prefix.lastIndexOf('}', selectorEnd);
+        const auto selector = prefix.mid(selectorStart + 1, selectorEnd - selectorStart - 1);
+        const bool disabled = selector.contains(":disabled");
+        QColor darkColor(disabled ? "#8b949e" : "#e0e5e9");
+        if (property.contains("background")) {
+            const bool highlighted = property.contains("selection") || selector.contains(":hover") ||
+                                     selector.contains(":selected") || selector.contains(":checked") ||
+                                     selector.contains(":pressed") || selector.contains("::handle");
+            darkColor = QColor("#252b32");
+            if (disabled) {
+                darkColor = QColor("#30363d");
+            } else if (highlighted) {
+                darkColor = QColor("#425c53");
+            }
+        } else if (property.contains("border")) {
+            darkColor = QColor("#59636d");
+        }
+        replacements.append({match.captured(), darkColor.name()});
+    }
+    // Substitute from the end to avoid transforming replacement colors a second time.
+    matches = colors.globalMatch(style);
+    QList<QRegularExpressionMatch> positions;
+    while (matches.hasNext()) positions.append(matches.next());
+    for (qsizetype i = positions.size(); i > 0; --i) {
+        const auto& match = positions.at(i - 1);
+        style.replace(match.capturedStart(), match.capturedLength(), replacements.at(i - 1).second);
+    }
+    style += "\nQPushButton#darkModeToggle:checked { background: #425c53; border: 1px solid #80bc9d; border-radius: 4px; }";
+    QPalette palette = lightPalette;
+    palette.setColor(QPalette::Window, QColor("#252b32"));
+    palette.setColor(QPalette::WindowText, QColor("#e0e5e9"));
+    palette.setColor(QPalette::Base, QColor("#1c2228"));
+    palette.setColor(QPalette::Text, QColor("#e0e5e9"));
+    palette.setColor(QPalette::Button, QColor("#303840"));
+    palette.setColor(QPalette::ButtonText, QColor("#e0e5e9"));
+    qApp->setPalette(palette);
+    qApp->setStyleSheet(style);
 }
 
 void LauncherWindow::openSmapiWindow() {
@@ -294,6 +372,7 @@ void LauncherWindow::openSettingsWindow() {
     if (!settingsWindow_) {
         settingsWindow_ = new settings(&config_, this);
         connect(settingsWindow_, &settings::chickPixChanged, this, &LauncherWindow::reloadChickPix);
+        connect(settingsWindow_, &settings::darkModeChanged, this, &LauncherWindow::applyDarkMode);
         connect(settingsWindow_, &settings::gameDirectoryChanged, this, [this] {
             if (instanceWindow_) instanceWindow_->refreshGameDirectory();
             statusBar()->showMessage("Game path saved.");
