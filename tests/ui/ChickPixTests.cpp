@@ -83,6 +83,65 @@ class ChickPixTests : public QObject {
         qApp->setStyleSheet(QString::fromUtf8(stylesheet.readAll()));
     }
 
+    /// @brief Toggles dark appearance in Settings and restores it after reopening.
+    void darkModeToggleChangesAppearanceAndPersists() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto configFile = temporary.filePath("launcher.ini");
+        const auto originalStyle = qApp->styleSheet();
+        {
+            LauncherWindow window(configFile);
+            window.show();
+            auto* settingsButton = window.findChild<QPushButton*>("settings");
+            QVERIFY(settingsButton);
+            settingsButton->click();
+            auto* settingsWindow = window.findChild<settings*>();
+            QVERIFY(settingsWindow);
+            auto* dark = settingsWindow->findChild<QPushButton*>("darkModeToggle");
+            auto* configure = settingsWindow->findChild<QPushButton*>("configureChickPix");
+            QVERIFY(dark && configure);
+            QVERIFY(dark->isCheckable());
+            QVERIFY(!dark->isChecked());
+            QCOMPARE(dark->text(), QString("Dark Mode"));
+            bool directlyAfterConfigure = false;
+            for (auto* layout : settingsWindow->findChildren<QLayout*>()) {
+                const int index = layout->indexOf(configure);
+                if (index >= 0 && index + 1 < layout->count() &&
+                    layout->itemAt(index + 1)->widget() == dark) {
+                    directlyAfterConfigure = true;
+                    break;
+                }
+            }
+            QVERIFY(directlyAfterConfigure);
+            dark->click();
+            QVERIFY(dark->isChecked());
+            QCOMPARE(dark->text(), QString("Light Mode"));
+            QVERIFY(qApp->styleSheet() != originalStyle);
+            QSettings saved(configFile, QSettings::IniFormat);
+            QVERIFY(saved.value("appearance/dark-mode").toBool());
+        }
+        {
+            LauncherWindow reopened(configFile);
+            reopened.show();
+            auto* settingsButton = reopened.findChild<QPushButton*>("settings");
+            QVERIFY(settingsButton);
+            settingsButton->click();
+            auto* settingsWindow = reopened.findChild<settings*>();
+            QVERIFY(settingsWindow);
+            auto* dark = settingsWindow->findChild<QPushButton*>("darkModeToggle");
+            QVERIFY(dark);
+            QVERIFY(dark->isChecked());
+            QCOMPARE(dark->text(), QString("Light Mode"));
+            QVERIFY(qApp->styleSheet() != originalStyle);
+            dark->click();
+            QVERIFY(!dark->isChecked());
+            QCOMPARE(dark->text(), QString("Dark Mode"));
+            QCOMPARE(qApp->styleSheet(), originalStyle);
+            QSettings saved(configFile, QSettings::IniFormat);
+            QVERIFY(!saved.value("appearance/dark-mode").toBool());
+        }
+    }
+
     /// @brief Exercises first-show artwork at normal and minimum sizes with persisted visibility.
     void startupRendersSavedArtworkWithinLibrary_data() {
         QTest::addColumn<QSize>("windowSize");

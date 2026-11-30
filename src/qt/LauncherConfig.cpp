@@ -78,3 +78,21 @@ bool LauncherConfig::saveChickPix(const QString& image, int opacityPercent, bool
     settings.sync();
     return false;
 }
+
+bool LauncherConfig::darkModeEnabled() const {
+    QSettings settings(filePath_, QSettings::IniFormat);
+    return settings.value("appearance/dark-mode", false).toBool();
+}
+
+bool LauncherConfig::saveDarkModeEnabled(bool enabled) {
+    if (!QDir().mkpath(QFileInfo(filePath_).absolutePath())) return false;
+    QSettings settings(filePath_, QSettings::IniFormat);
+    const auto previous = settings.value("appearance/dark-mode");
+    settings.setValue("appearance/dark-mode", enabled);
+    settings.sync();
+    if (settings.status() == QSettings::NoError) return true;
+    if (previous.isValid()) settings.setValue("appearance/dark-mode", previous);
+    else settings.remove("appearance/dark-mode");
+    settings.sync();
+    return false;
+}

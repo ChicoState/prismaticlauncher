@@ -3,6 +3,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QResource>
+#include <QSignalBlocker>
 #include <utility>
 
 #include "ChickPixDialog.h"
@@ -28,6 +29,16 @@ settings::settings(LauncherConfig* config, QWidget* parent, GameDirectoryDetecto
     });
     connect(ui->savePath, &QPushButton::clicked, this, &settings::saveGameDirectory);
     connect(ui->configureChickPix, &QPushButton::clicked, this, &settings::configureChickPix);
+    connect(ui->darkModeToggle, &QPushButton::toggled, this, [this](bool enabled) {
+        if (!config_->saveDarkModeEnabled(enabled)) {
+            const QSignalBlocker blocker(ui->darkModeToggle);
+            ui->darkModeToggle->setChecked(!enabled);
+            ui->pathStatus->setText("Could not save Dark Mode setting.");
+            return;
+        }
+        ui->darkModeToggle->setText(enabled ? tr("Light Mode") : tr("Dark Mode"));
+        emit darkModeChanged(enabled);
+    });
     connect(ui->detectDirectory, &QPushButton::clicked, this, &settings::detectGameDirectory);
     reload();
 }
@@ -50,6 +61,9 @@ void settings::configureChickPix() {
 }
 
 void settings::reload() {
+    const QSignalBlocker blocker(ui->darkModeToggle);
+    ui->darkModeToggle->setChecked(config_->darkModeEnabled());
+    ui->darkModeToggle->setText(config_->darkModeEnabled() ? tr("Light Mode") : tr("Dark Mode"));
     const auto directory = config_->gameDirectory();
     ui->gameDirectoryValue->setText(directory);
     const auto message =
