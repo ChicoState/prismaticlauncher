@@ -31,6 +31,9 @@ class LauncherWindow : public QMainWindow {
     void connectSignals();
     void populateInstances();
     void addInstance();
+    /// @brief Confirms removal of the visible selected instance and discards cached instance
+    /// details.
+    void deleteInstance();
     void openInstanceWindow(int tab = 0);
     /// @brief Shows launcher settings and applies successful ChickPix saves to the library.
     void openSettingsWindow();
