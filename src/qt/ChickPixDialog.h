@@ -21,6 +21,10 @@ class ChickPixDialog : public QDialog {
     /// @brief Discards pending edits and reloads the saved settings and image catalog.
     void reload();
 
+   public slots:
+    /// @brief Cancels pending edits, keeping the editor visible when embedded.
+    void reject() override;
+
    signals:
     /// @brief Announces that all three pending values were successfully synced to the INI.
     void saved();
