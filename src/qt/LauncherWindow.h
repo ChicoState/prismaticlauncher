@@ -30,6 +30,8 @@ class LauncherWindow : public QMainWindow {
    private:
     /// @brief Connects launcher actions and persists quick ChickPix changes with visible failures.
     void connectSignals();
+    /// @brief Applies the selected application appearance.
+    void applyDarkMode(bool enabled);
     /// @brief Loads saved instance cards and reports storage problems without replacing files.
     void populateInstances();
     /// @brief Appends a card for a successfully saved instance and retains its directory identity.
