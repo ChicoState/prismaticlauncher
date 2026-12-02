@@ -3,6 +3,7 @@
         <file alias="SMAPI_mascot.png">resources/SMAPI_mascot.png</file>
         <file alias="settings.png">resources/cogwheel.png</file>
         <file alias="logo.png">resources/logo.png</file>
+        <file alias="chickpix logo">resources/chickpix.png</file>
     </qresource>
     <qresource prefix="/farmpack">
         <file alias="manifest.json">chickens/manifest.json</file>
