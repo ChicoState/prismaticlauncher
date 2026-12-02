@@ -463,6 +463,131 @@ class LauncherTests : public QObject {
         QCOMPARE(instanceWindow->findChild<QLabel*>("detailTitle")->text(), QString("Test farm"));
     }
 
+    /// @brief Cancel and window dismissal retain the selected instance and its detail window.
+    void cancelInstanceDeletionPreservesInstance_data() {
+        QTest::addColumn<bool>("dismiss");
+        QTest::newRow("cancel") << false;
+        QTest::newRow("dismiss") << true;
+    }
+
+    /// @brief A named confirmation defaults to Cancel and leaves instance state intact on
+    /// rejection.
+    void cancelInstanceDeletionPreservesInstance() {
+        QFETCH(bool, dismiss);
+        QTemporaryDir temp;
+        LauncherWindow window(temp.filePath("launcher.ini"));
+        auto* instances = window.findChild<QListWidget*>("instances");
+        auto* selected = instances->currentItem();
+        window.findChild<QPushButton*>("editInstance")->click();
+        QPointer<InstanceWindow> detail = window.findChild<InstanceWindow*>();
+        bool confirmationShown = false;
+        bool namedInstance = false;
+        bool cancelDefault = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* confirmation = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!confirmation) return;
+            confirmationShown = true;
+            namedInstance = confirmation->text().contains(selected->data(Qt::UserRole).toString());
+            cancelDefault =
+                confirmation->defaultButton() == confirmation->button(QMessageBox::Cancel);
+            if (dismiss) {
+                confirmation->reject();
+            } else {
+                confirmation->button(QMessageBox::Cancel)->click();
+            }
+        });
+        window.findChild<QPushButton*>("deleteInstance")->click();
+        QApplication::processEvents();
+        QVERIFY(confirmationShown);
+        QVERIFY(namedInstance);
+        QVERIFY(cancelDefault);
+        QCOMPARE(instances->count(), 1);
+        QCOMPARE(instances->currentItem(), selected);
+        QVERIFY(detail);
+        QVERIFY(detail->isVisible());
+    }
+
+    /// @brief Confirmed deletion removes only the selected instance and invalidates stale details.
+    void confirmInstanceDeletionRemovesSelectedInstance() {
+        QTemporaryDir temp;
+        LauncherWindow window(temp.filePath("launcher.ini"));
+        auto* instances = window.findChild<QListWidget*>("instances");
+        auto* remaining = instances->currentItem();
+        auto* selected = new QListWidgetItem("Delete farm\nModded", instances);
+        selected->setData(Qt::UserRole, "Delete farm");
+        selected->setData(Qt::UserRole + 1, true);
+        instances->setCurrentItem(selected);
+        window.findChild<QPushButton*>("editInstance")->click();
+        QPointer<InstanceWindow> detail = window.findChild<InstanceWindow*>();
+        QVERIFY(detail);
+        bool confirmationShown = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* confirmation = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!confirmation) return;
+            confirmationShown = true;
+            for (auto* button : confirmation->buttons()) {
+                if (confirmation->buttonRole(button) == QMessageBox::DestructiveRole ||
+                    confirmation->standardButton(button) == QMessageBox::Yes) {
+                    button->click();
+                    return;
+                }
+            }
+            confirmation->reject();
+        });
+        window.findChild<QPushButton*>("deleteInstance")->click();
+        QApplication::processEvents();
+        QVERIFY(confirmationShown);
+        QCOMPARE(instances->count(), 1);
+        QCOMPARE(instances->item(0), remaining);
+        QTRY_VERIFY(detail.isNull());
+        window.findChild<QPushButton*>("editInstance")->click();
+        auto* reopened = window.findChild<InstanceWindow*>();
+        QVERIFY(reopened);
+        QCOMPARE(reopened->findChild<QLabel*>("detailTitle")->text(), QString("Stardew Valley"));
+        QTimer::singleShot(0, &window, [] {
+            if (auto* confirmation =
+                    qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                confirmation->button(QMessageBox::Yes)->click();
+            }
+        });
+        window.findChild<QPushButton*>("deleteInstance")->click();
+        QCOMPARE(instances->count(), 0);
+        QVERIFY(!instances->currentItem());
+        window.findChild<QPushButton*>("editInstance")->click();
+        window.findChild<QPushButton*>("playInstance")->click();
+        QVERIFY(!window.findChild<InstanceWindow*>());
+    }
+
+    /// @brief Missing and filtered-out selections cannot trigger confirmation or deletion.
+    void deleteInstanceRequiresVisibleSelection() {
+        QTemporaryDir temp;
+        LauncherWindow window(temp.filePath("launcher.ini"));
+        auto* instances = window.findChild<QListWidget*>("instances");
+        auto* selected = instances->currentItem();
+        auto* deleteButton = window.findChild<QPushButton*>("deleteInstance");
+        bool confirmationShown = false;
+        QTimer modalGuard;
+        connect(&modalGuard, &QTimer::timeout, &window, [&] {
+            if (auto* confirmation =
+                    qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                confirmationShown = true;
+                confirmation->reject();
+            }
+        });
+        modalGuard.start(0);
+        instances->setCurrentItem(nullptr);
+        deleteButton->click();
+        QApplication::processEvents();
+        QCOMPARE(instances->count(), 1);
+        instances->setCurrentItem(selected);
+        window.findChild<QLineEdit*>("instanceSearch")->setText("No matching instance");
+        QVERIFY(selected->isHidden());
+        deleteButton->click();
+        QApplication::processEvents();
+        QCOMPARE(instances->count(), 1);
+        QVERIFY(!confirmationShown);
+    }
+
     void navigateAndFilter() {
         QTemporaryDir temp;
         LauncherWindow window(temp.filePath("launcher.ini"));
