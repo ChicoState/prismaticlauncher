@@ -71,6 +71,22 @@
       </layout>
      </item>
      <item>
+      <widget class="QLabel" name="pathStatus">
+       <property name="accessibleName">
+        <string>Game path save status</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+       <property name="textInteractionFlags">
+        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QPushButton" name="savePath">
        <property name="text"><string>Save game path</string></property>
       </widget>
@@ -94,22 +110,6 @@
         <string>ChickPix</string>
        </property>
        <layout class="QVBoxLayout" name="chickPixLayout"/>
-      </widget>
-     </item>
-     <item>
-      <widget class="QLabel" name="pathStatus">
-       <property name="accessibleName">
-        <string>Game path save status</string>
-       </property>
-       <property name="text">
-        <string/>
-       </property>
-       <property name="wordWrap">
-        <bool>true</bool>
-       </property>
-       <property name="textInteractionFlags">
-        <set>Qt::TextInteractionFlag::TextSelectableByMouse</set>
-       </property>
       </widget>
      </item>
     </layout>

@@ -757,6 +757,26 @@ class LauncherTests : public QObject {
             temp.path());
     }
 
+    /// @brief Places the game status below the directory field and shows the saved config path.
+    void gameStatusAppearsBelowGameDirectory() {
+        QTemporaryDir temp;
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        QVERIFY(config.saveGameDirectory(temp.path()));
+        settings window(&config);
+        window.show();
+        QCoreApplication::processEvents();
+
+        auto* directory = window.findChild<QLineEdit*>("gameDirectoryValue");
+        auto* status = window.findChild<QLabel*>("pathStatus");
+        auto* save = window.findChild<QPushButton*>("savePath");
+        QVERIFY(directory && status && save);
+        QVERIFY(status->geometry().top() >= directory->geometry().bottom());
+        QVERIFY(status->geometry().bottom() <= save->geometry().top());
+        QVERIFY(status->font().pixelSize() < directory->font().pixelSize());
+        QVERIFY(status->text().contains("Game folder exists. Play checks the selected executable."));
+        QVERIFY(status->text().contains("Settings file: " + config.filePath()));
+    }
+
     void invalidSettingsPathIsNotSaved_data() {
         QTest::addColumn<QString>("path");
         QTest::newRow("empty") << QString();
