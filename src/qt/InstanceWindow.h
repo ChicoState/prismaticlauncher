@@ -39,10 +39,10 @@ class InstanceWindow : public QMainWindow {
     /// @brief Refreshes the shared game path and installed mods, and logs the saved directory in
     /// the embedded console.
     void refreshGameDirectory();
-    /// @brief Selects Console, validates the executable and SMAPI, and starts asynchronous output
-    /// capture, using the explicit instance Mods folder when selected. The game process outlives
-    /// this window; UTF-8 fragments retain decoder state until
-    /// process exit.
+    /// @brief Selects Console, validates the selected launcher, and captures output asynchronously.
+    /// Unix vanilla launches prefer SMAPI's preserved original launcher; modded launches validate
+    /// SMAPI and use the explicit instance Mods folder when selected. The game process outlives
+    /// this window; UTF-8 fragments retain decoder state until process exit.
     void launchGame();
 
    signals:
