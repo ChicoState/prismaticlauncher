@@ -99,9 +99,16 @@
          </widget>
         </item>
         <item>
+         <widget class="QPushButton" name="deleteInstance">
+          <property name="text">
+           <string>⨯ Delete</string>
+          </property>
+         </widget>
+        </item>
+        <item>
          <widget class="Line" name="instancePackSeperator">
           <property name="orientation">
-           <enum>Qt::Vertical</enum>
+           <enum>Qt::Orientation::Vertical</enum>
           </property>
          </widget>
         </item>
@@ -173,7 +180,7 @@
         <item>
          <widget class="Line" name="packSearchSeperator">
           <property name="orientation">
-           <enum>Qt::Vertical</enum>
+           <enum>Qt::Orientation::Vertical</enum>
           </property>
          </widget>
         </item>

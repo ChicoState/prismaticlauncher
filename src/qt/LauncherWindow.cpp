@@ -95,7 +95,7 @@ LauncherWindow::LauncherWindow(const QString& configFile, QWidget* parent)
     setCentralWidget(pages);
     auto* browse = new QPushButton("Browse Nexus mods", library);
     browse->setObjectName("browseNexusMods");
-    ui_->libraryToolbar->insertWidget(3, browse);
+    ui_->libraryToolbar->insertWidget(4, browse);
     connect(browse, &QPushButton::clicked, this, [pages, nexus] {
         pages->setCurrentWidget(nexus);
         nexus->fetchMods();
@@ -136,6 +136,7 @@ void LauncherWindow::connectSignals() {
     connect(ui_->smapi, &QPushButton::clicked, this, &LauncherWindow::openSmapiWindow);
     connect(ui_->instanceSearch, &QLineEdit::textChanged, this, &LauncherWindow::filterInstances);
     connect(ui_->addInstance, &QPushButton::clicked, this, &LauncherWindow::addInstance);
+    connect(ui_->deleteInstance, &QPushButton::clicked, this, &LauncherWindow::deleteInstance);
     connect(ui_->editInstance, &QPushButton::clicked, this, [this] { openInstanceWindow(); });
     connect(ui_->farmPackToggle, &QPushButton::toggled, this, [this](bool enabled) {
         if (!config_.saveFarmPackEnabled(enabled)) {
@@ -324,6 +325,31 @@ void LauncherWindow::addInstance() {
     filterInstances({});
     ui_->instances->setCurrentRow(ui_->instances->count() - 1);
     openInstanceWindow();
+}
+
+void LauncherWindow::deleteInstance() {
+    auto* item = ui_->instances->currentItem();
+    if (!item || item->isHidden()) {
+        statusBar()->showMessage("Select an instance first.");
+        return;
+    }
+
+    const auto name = item->data(Qt::UserRole).toString();
+    QMessageBox confirmation(QMessageBox::Warning, "Delete instance",
+                             QString("Delete instance \"%1\"?").arg(name),
+                             QMessageBox::Yes | QMessageBox::Cancel, this);
+    confirmation.setTextFormat(Qt::PlainText);
+    confirmation.button(QMessageBox::Yes)->setText("Delete");
+    confirmation.setDefaultButton(QMessageBox::Cancel);
+    confirmation.setEscapeButton(QMessageBox::Cancel);
+    if (confirmation.exec() != QMessageBox::Yes) {
+        return;
+    }
+
+    // Discard cached controls before selection changes so they cannot act on a removed instance.
+    delete instanceWindow_.data();
+    delete ui_->instances->takeItem(ui_->instances->row(item));
+    statusBar()->showMessage(QString("Deleted instance \"%1\".").arg(name));
 }
 
 void LauncherWindow::openInstanceWindow(int tab) {
