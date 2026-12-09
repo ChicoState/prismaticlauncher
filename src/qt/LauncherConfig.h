@@ -21,6 +21,11 @@ class LauncherConfig {
     /// @brief Syncs all three ChickPix values and restores cached entries on write failure.
     /// @return True after syncing the settings, or false on invalid opacity or write failure.
     bool saveChickPix(const QString& image, int opacityPercent, bool enabled);
+    /// @brief Returns whether Dark Mode is enabled, defaulting to false.
+    [[nodiscard]] bool darkModeEnabled() const;
+    /// @brief Persists Dark Mode and restores the previous value on write failure.
+    /// @return True on successful sync, or false on failure.
+    bool saveDarkModeEnabled(bool enabled);
     static QString expandHome(const QString& path);
 
    private:

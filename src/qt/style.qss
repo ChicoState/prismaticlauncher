@@ -22,6 +22,11 @@ QLabel#stateLabel {
 
 }
 
+QLabel#pathStatus {
+    color: #747b80;
+    font-size: 11px;
+}
+
 QLabel#brand {
     color: #3f454a;
     font-size: 18px;

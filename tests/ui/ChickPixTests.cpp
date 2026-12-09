@@ -10,6 +10,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QLayout>
+#include <QLineEdit>
 #include <QPixmap>
 #include <QPushButton>
 #include <QSet>
@@ -35,11 +36,8 @@ bool writeChicken(const QString& path, QColor color = QColor(23, 187, 109),
     return image.save(path, "PNG");
 }
 
-/// @brief Opens ChickPix through its settings entry, returning null when the entry is absent.
+/// @brief Returns the ChickPix controls embedded in settings.
 QDialog* openChickPix(settings& settingsWindow) {
-    auto* configure = settingsWindow.findChild<QPushButton*>("configureChickPix");
-    if (!configure) return nullptr;
-    configure->click();
     return settingsWindow.findChild<QDialog*>("chickPixDialog");
 }
 
@@ -81,6 +79,54 @@ class ChickPixTests : public QObject {
         QFile stylesheet(":/ui/style.qss");
         QVERIFY(stylesheet.open(QIODevice::ReadOnly));
         qApp->setStyleSheet(QString::fromUtf8(stylesheet.readAll()));
+    }
+
+    /// @brief Toggles dark appearance in Settings and restores it after reopening.
+    void darkModeToggleChangesAppearanceAndPersists() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto configFile = temporary.filePath("launcher.ini");
+        const auto originalStyle = qApp->styleSheet();
+        {
+            LauncherWindow window(configFile);
+            window.show();
+            auto* settingsButton = window.findChild<QPushButton*>("settings");
+            QVERIFY(settingsButton);
+            settingsButton->click();
+            auto* settingsWindow = window.findChild<settings*>();
+            QVERIFY(settingsWindow);
+            auto* dark = settingsWindow->findChild<QPushButton*>("darkModeToggle");
+            QVERIFY(dark);
+            QVERIFY(dark->isCheckable());
+            QVERIFY(!dark->isChecked());
+            QCOMPARE(dark->text(), QString("Dark Mode"));
+            dark->click();
+            QVERIFY(dark->isChecked());
+            QCOMPARE(dark->text(), QString("Light Mode"));
+            QVERIFY(qApp->styleSheet() != originalStyle);
+            QSettings saved(configFile, QSettings::IniFormat);
+            QVERIFY(saved.value("appearance/dark-mode").toBool());
+        }
+        {
+            LauncherWindow reopened(configFile);
+            reopened.show();
+            auto* settingsButton = reopened.findChild<QPushButton*>("settings");
+            QVERIFY(settingsButton);
+            settingsButton->click();
+            auto* settingsWindow = reopened.findChild<settings*>();
+            QVERIFY(settingsWindow);
+            auto* dark = settingsWindow->findChild<QPushButton*>("darkModeToggle");
+            QVERIFY(dark);
+            QVERIFY(dark->isChecked());
+            QCOMPARE(dark->text(), QString("Light Mode"));
+            QVERIFY(qApp->styleSheet() != originalStyle);
+            dark->click();
+            QVERIFY(!dark->isChecked());
+            QCOMPARE(dark->text(), QString("Dark Mode"));
+            QCOMPARE(qApp->styleSheet(), originalStyle);
+            QSettings saved(configFile, QSettings::IniFormat);
+            QVERIFY(!saved.value("appearance/dark-mode").toBool());
+        }
     }
 
     /// @brief Exercises first-show artwork at normal and minimum sizes with persisted visibility.
@@ -220,44 +266,96 @@ class ChickPixTests : public QObject {
         }
     }
 
-    /// @brief Places Configure ChickPix directly after Save game path and opens its dialog.
-    void configureEntryFollowsSaveGamePathAndOpensDialog() {
+    /// @brief Shows the game path save button above the inline ChickPix controls.
+    void chickPixControlsAppearBelowGamePathSettings() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         LauncherConfig config(temporary.filePath("launcher.ini"));
         settings settingsWindow(&config);
         settingsWindow.show();
+        auto* dark = settingsWindow.findChild<QPushButton*>("darkModeToggle");
         auto* savePath = settingsWindow.findChild<QPushButton*>("savePath");
-        auto* configure = settingsWindow.findChild<QPushButton*>("configureChickPix");
-        QVERIFY(savePath);
-        QVERIFY2(configure, "Settings must offer Configure ChickPix beneath Save game path.");
-        auto* detect = settingsWindow.findChild<QPushButton*>("detectDirectory");
-        QVERIFY(detect);
-        QCOMPARE(configure->text(), QString("Configure ChickPix"));
-        QCOMPARE(configure->styleSheet(), savePath->styleSheet());
-        QCOMPARE(configure->styleSheet(), detect->styleSheet());
-        const auto screenshots = qEnvironmentVariable("PRISMATIC_SCREENSHOTS");
-        if (!screenshots.isEmpty()) {
-            QVERIFY(QDir().mkpath(screenshots));
-            QVERIFY(
-                settingsWindow.grab().save(QDir(screenshots).filePath("chickpix-settings.png")));
-        }
-        bool directlyAfterSave = false;
-        for (auto* layout : settingsWindow.findChildren<QLayout*>()) {
-            const int saveIndex = layout->indexOf(savePath);
-            if (saveIndex >= 0 && saveIndex + 1 < layout->count()) {
-                directlyAfterSave = layout->itemAt(saveIndex + 1)->widget() == configure;
-                if (directlyAfterSave) break;
+        auto* controls = openChickPix(settingsWindow);
+        QVERIFY(dark && savePath && controls);
+        QVERIFY(!settingsWindow.findChild<QPushButton*>("configureChickPix"));
+        QVERIFY(controls->isVisible());
+        QVERIFY(!controls->isWindow());
+        QVERIFY(controls->findChild<QComboBox*>("chickPixImage"));
+        QVERIFY(controls->findChild<QSlider*>("chickPixOpacity"));
+        QVERIFY(controls->findChild<QCheckBox*>("chickPixEnabled"));
+        QVERIFY(controls->findChild<QPushButton*>("chickPixSave"));
+        const auto darkTop = dark->mapTo(&settingsWindow, QPoint()).y();
+        const auto controlsTop = controls->mapTo(&settingsWindow, QPoint()).y();
+        const auto saveTop = savePath->mapTo(&settingsWindow, QPoint()).y();
+        const auto directoryTop = settingsWindow.findChild<QLineEdit*>("gameDirectoryValue")
+                                      ->mapTo(&settingsWindow, QPoint()).y();
+        QVERIFY(directoryTop < saveTop);
+        QVERIFY(saveTop < darkTop);
+        QVERIFY(darkTop < controlsTop);
+    }
+
+    /// @brief Keyboard traversal reaches ChickPix controls after the game path save button.
+    void keyboardTraversalReachesInlineControls() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        LauncherConfig config(temporary.filePath("launcher.ini"));
+        settings settingsWindow(&config);
+        settingsWindow.show();
+        auto* dark = settingsWindow.findChild<QPushButton*>("darkModeToggle");
+        auto* controls = openChickPix(settingsWindow);
+        auto* savePath = settingsWindow.findChild<QPushButton*>("savePath");
+        QVERIFY(dark && controls && savePath);
+        QWidget* focused = savePath;
+        bool reachedControls = false;
+        bool reachedDark = false;
+        for (int i = 0; i < 40; ++i) {
+            focused = focused->nextInFocusChain();
+            if (focused == dark) reachedDark = true;
+            if (focused && controls->isAncestorOf(focused)) {
+                reachedControls = true;
+                break;
             }
         }
-        QVERIFY(directlyAfterSave);
-        auto* dialog = openChickPix(settingsWindow);
-        QVERIFY(dialog);
-        QVERIFY(dialog->isVisible());
-        auto* buttons = dialog->findChild<QDialogButtonBox*>();
-        QVERIFY(buttons);
-        QVERIFY(buttons->button(QDialogButtonBox::Cancel));
-        buttons->button(QDialogButtonBox::Cancel)->click();
+        QVERIFY(reachedControls);
+        QVERIFY(reachedDark);
+    }
+
+    /// @brief Escape discards pending edits while keeping inline controls visible.
+    void escapeResetsPendingChangesWithoutHidingControls() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        LauncherConfig config(temporary.filePath("launcher.ini"));
+        settings settingsWindow(&config);
+        settingsWindow.show();
+        auto* controls = openChickPix(settingsWindow);
+        QVERIFY(controls);
+        auto* opacity = controls->findChild<QSlider*>("chickPixOpacity");
+        QVERIFY(opacity);
+        const int savedValue = opacity->value();
+        opacity->setValue(savedValue == 19 ? 20 : 19);
+        opacity->setFocus();
+        QTest::keyClick(opacity, Qt::Key_Escape);
+        QCOMPARE(opacity->value(), savedValue);
+        QVERIFY(controls->isVisible());
+    }
+
+    /// @brief Saving the game path preserves unsaved ChickPix changes.
+    void savingGamePathPreservesPendingChickPixChanges() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        LauncherConfig config(temporary.filePath("launcher.ini"));
+        settings settingsWindow(&config);
+        auto* controls = openChickPix(settingsWindow);
+        QVERIFY(controls);
+        auto* opacity = controls->findChild<QSlider*>("chickPixOpacity");
+        auto* savePath = settingsWindow.findChild<QPushButton*>("savePath");
+        auto* path = settingsWindow.findChild<QLineEdit*>("gameDirectoryValue");
+        QVERIFY(opacity && savePath && path);
+        path->setText(temporary.path());
+        opacity->setValue(19);
+        savePath->click();
+        QCOMPARE(opacity->value(), 19);
+        QCOMPARE(config.gameDirectory(), temporary.path());
     }
 
     /// @brief Places Add image above Refresh images and imports a selected image into the custom
@@ -482,7 +580,7 @@ class ChickPixTests : public QObject {
         QCOMPARE(images->currentData().toString(), defaultImagePath);
         QCOMPARE(images->findData(QString()), -1);
         QCOMPARE(LauncherConfig(configFile).farmPackImage(), QString());
-        dialog->reject();
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Cancel)->click();
         if (hasLegacyKey) {
             QFile original(configFile);
             QVERIFY(original.open(QIODevice::ReadOnly));
@@ -631,14 +729,15 @@ class ChickPixTests : public QObject {
             auto* effect = qobject_cast<QGraphicsOpacityEffect*>(overlay->graphicsEffect());
             QVERIFY(effect);
             QCOMPARE(effect->opacity(), 0.37);
-            dialog->close();
+            settingsWindow->reload();
             dialog = openChickPix(*settingsWindow);
             QVERIFY(dialog);
             QCOMPARE(dialog->findChild<QComboBox*>("chickPixImage")->currentData().toString(),
                      custom);
-            dialog->close();
+            settingsWindow->reload();
             quickEnabled->setChecked(false);
             QVERIFY(!overlay->isVisible());
+            settingsWindow->reload();
             dialog = openChickPix(*settingsWindow);
             QVERIFY(dialog);
             QCOMPARE(dialog->findChild<QSlider*>("chickPixOpacity")->value(), 37);
@@ -773,6 +872,7 @@ class ChickPixTests : public QObject {
         blocker.close();
         LauncherConfig config(temporary.filePath("blocked/launcher.ini"));
         settings settingsWindow(&config);
+        settingsWindow.show();
         auto* dialog = openChickPix(settingsWindow);
         QVERIFY(dialog);
         auto* save = dialog->findChild<QPushButton*>("chickPixSave");
@@ -802,6 +902,7 @@ class ChickPixTests : public QObject {
         QCOMPARE(config.farmPackOpacityPercent(), 75);
         QVERIFY(config.farmPackEnabled());
         settings settingsWindow(&config);
+        settingsWindow.show();
         QSignalSpy changed(&settingsWindow, SIGNAL(chickPixChanged()));
         QVERIFY(changed.isValid());
         auto* dialog = openChickPix(settingsWindow);
@@ -835,6 +936,7 @@ class ChickPixTests : public QObject {
         QVERIFY(temporary.isValid());
         LauncherConfig config(temporary.filePath("launcher.ini"));
         settings settingsWindow(&config);
+        settingsWindow.show();
         auto* dialog = openChickPix(settingsWindow);
         QVERIFY(dialog);
         auto* images = dialog->findChild<QComboBox*>("chickPixImage");

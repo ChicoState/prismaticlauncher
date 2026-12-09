@@ -17,8 +17,7 @@ class settings : public QWidget {
     Q_OBJECT
 
    public:
-    /// @brief Builds game-path settings and the entry to the ChickPix editor using the supplied
-    /// config.
+    /// @brief Builds game-path and inline ChickPix settings using the supplied config.
     explicit settings(LauncherConfig* config, QWidget* parent = nullptr,
                       GameDirectoryDetector detector = GameDirectoryDetector());
     ~settings();
@@ -27,12 +26,14 @@ class settings : public QWidget {
    signals:
     /// @brief Announces that the ChickPix editor successfully synced its pending settings.
     void chickPixChanged();
+    /// @brief Announces a successfully saved Dark Mode selection.
+    void darkModeChanged(bool enabled);
     void gameDirectoryChanged(const QString& directory);
     void backToLibraryRequested();
 
    private:
-    /// @brief Opens the ChickPix editor without blocking the event loop.
-    void configureChickPix();
+    /// @brief Refreshes the saved game path and theme controls without changing ChickPix edits.
+    void reloadGameSettings();
     void detectGameDirectory();
     void saveGameDirectory();
 

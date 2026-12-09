@@ -88,7 +88,15 @@ ChickPixDialog::ChickPixDialog(LauncherConfig* config, QWidget* parent)
     connect(addImage, &QPushButton::clicked, this, &ChickPixDialog::addImage);
     connect(refresh, &QPushButton::clicked, this, &ChickPixDialog::refreshCatalog);
     connect(saveButton, &QPushButton::clicked, this, &ChickPixDialog::save);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::rejected, this, &ChickPixDialog::reject);
+}
+
+void ChickPixDialog::reject() {
+    if (windowFlags().testFlag(Qt::Window)) {
+        QDialog::reject();
+    } else {
+        reload();
+    }
 }
 
 void ChickPixDialog::reload() {

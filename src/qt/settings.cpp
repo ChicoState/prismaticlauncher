@@ -1,8 +1,11 @@
 #include "settings.h"
 
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QResource>
+#include <QScrollArea>
+#include <QSignalBlocker>
 #include <utility>
 
 #include "ChickPixDialog.h"
@@ -16,6 +19,30 @@ settings::settings(LauncherConfig* config, QWidget* parent, GameDirectoryDetecto
       ui(new Ui::settings) {
     Q_INIT_RESOURCE(resources);
     ui->setupUi(this);
+    auto* content = new QWidget(this);
+    content->setMaximumWidth(520);
+    ui->settingsWindowLayout->removeItem(ui->verticalLayout);
+    ui->verticalLayout->setParent(nullptr);
+    content->setLayout(ui->verticalLayout);
+    auto* scrollArea = new QScrollArea(this);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+    scrollArea->setWidget(content);
+    ui->settingsWindowLayout->addWidget(scrollArea);
+    chickPixDialog_ = new ChickPixDialog(config_, ui->chickPixContainer);
+    chickPixDialog_->setWindowFlags(Qt::Widget);
+    chickPixDialog_->setWindowModality(Qt::NonModal);
+    ui->chickPixLayout->addWidget(chickPixDialog_);
+    connect(chickPixDialog_, &ChickPixDialog::saved, this, &settings::chickPixChanged);
+    QWidget* previous = ui->darkModeToggle;
+    for (const auto* name : {"chickPixImage", "chickPixEnabled", "chickPixOpacity",
+                             "chickPixAddImage", "chickPixRefresh", "chickPixSave"}) {
+        auto* control = chickPixDialog_->findChild<QWidget*>(name);
+        setTabOrder(previous, control);
+        previous = control;
+    }
+    auto* buttons = chickPixDialog_->findChild<QDialogButtonBox*>();
+    setTabOrder(previous, buttons->button(QDialogButtonBox::Cancel));
     ui->pathStatus->setTextFormat(Qt::PlainText);
     connect(ui->backLibrary, &QPushButton::clicked, this, [this] {
         close();
@@ -27,29 +54,31 @@ settings::settings(LauncherConfig* config, QWidget* parent, GameDirectoryDetecto
         if (!directory.isEmpty()) ui->gameDirectoryValue->setText(directory);
     });
     connect(ui->savePath, &QPushButton::clicked, this, &settings::saveGameDirectory);
-    connect(ui->configureChickPix, &QPushButton::clicked, this, &settings::configureChickPix);
+    connect(ui->darkModeToggle, &QPushButton::toggled, this, [this](bool enabled) {
+        if (!config_->saveDarkModeEnabled(enabled)) {
+            const QSignalBlocker blocker(ui->darkModeToggle);
+            ui->darkModeToggle->setChecked(!enabled);
+            ui->pathStatus->setText("Could not save Dark Mode setting.");
+            return;
+        }
+        ui->darkModeToggle->setText(enabled ? tr("Light Mode") : tr("Dark Mode"));
+        emit darkModeChanged(enabled);
+    });
     connect(ui->detectDirectory, &QPushButton::clicked, this, &settings::detectGameDirectory);
     reload();
 }
 
 settings::~settings() { delete ui; }
 
-void settings::configureChickPix() {
-    if (chickPixDialog_ && chickPixDialog_->isVisible()) {
-        chickPixDialog_->raise();
-        chickPixDialog_->activateWindow();
-        return;
-    }
-    if (!chickPixDialog_) {
-        chickPixDialog_ = new ChickPixDialog(config_, this);
-        connect(chickPixDialog_, &ChickPixDialog::saved, this, &settings::chickPixChanged);
-    } else {
-        chickPixDialog_->reload();
-    }
-    chickPixDialog_->show();
+void settings::reload() {
+    chickPixDialog_->reload();
+    reloadGameSettings();
 }
 
-void settings::reload() {
+void settings::reloadGameSettings() {
+    const QSignalBlocker blocker(ui->darkModeToggle);
+    ui->darkModeToggle->setChecked(config_->darkModeEnabled());
+    ui->darkModeToggle->setText(config_->darkModeEnabled() ? tr("Light Mode") : tr("Dark Mode"));
     const auto directory = config_->gameDirectory();
     ui->gameDirectoryValue->setText(directory);
     const auto message =
@@ -76,7 +105,7 @@ void settings::saveGameDirectory() {
             "Could not save. Use an absolute path and a writable config location.");
         return;
     }
-    reload();
+    reloadGameSettings();
     ui->pathStatus->setText("Saved game path.\n" + ui->pathStatus->text());
     emit gameDirectoryChanged(config_->gameDirectory());
 }
