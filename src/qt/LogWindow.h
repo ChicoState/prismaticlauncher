@@ -25,6 +25,8 @@ class LogWindow : public QWidget {
     void appendOutput(const QString& output);
     /// @brief Flushes the previous tail and resets attribution for a new process session.
     void beginSession();
+    /// @brief Clears history, unfinished output, and inherited stream metadata.
+    void clearHistory();
     /// @brief Displays any unfinished output without an empty trailing line.
     void flushOutput();
     /// @brief Appends plain-text launcher messages with the supplied severity and source.
@@ -80,8 +82,6 @@ class LogWindow : public QWidget {
     /// @brief Rebuilds filtered and sorted history, preserving visible selection and viewport
     /// identity.
     void rebuildVisibleEntries();
-    /// @brief Clears history, unfinished output, and inherited stream metadata.
-    void clearHistory();
     /// @brief Updates the visible and accessible severity threshold descriptions.
     void updateThresholdLabel();
 

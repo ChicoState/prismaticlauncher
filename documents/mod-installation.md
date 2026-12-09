@@ -3,9 +3,11 @@
 ## Objective and scope
 
 Install manually downloaded Stardew Valley SMAPI mods and content packs into the
-single configured game's `Mods` folder. All library entries share this location.
-The existing Nexus browser continues opening the author's Files page. There is no
-automatic download, dependency installation, update/replacement, or instance storage.
+opened instance's `Mods` folder. The configured game installation supplies the
+game and SMAPI, not the instance's mod files. The Nexus browser continues opening
+the author's Files page. There is no automatic download, dependency installation,
+or update/replacement. See [instance storage](instance-storage.md) for disabled mods
+and per-instance preferences.
 
 ## User experience and acceptance criteria
 
@@ -23,7 +25,7 @@ automatic download, dependency installation, update/replacement, or instance sto
   SMAPI's bundled mods and IDs inside `ContentPackFor`.
 - Show installed names, versions and IDs from disk; refresh after installation,
   game-path changes, and on request. Show destination, busy state and persistent results.
-- Reject an existing UniqueID or folder collision without overwriting files. Validate
+- Reject an existing UniqueID (enabled or disabled) or folder collision without overwriting files. Validate
   the entire drop before publishing anything. On a publish failure, roll back folders
   created by this operation and report any rollback failure.
 - Do file work outside the UI thread. Keep source downloads intact.
