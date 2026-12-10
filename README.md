@@ -176,8 +176,15 @@ PRISMATIC_SCREENSHOTS=/tmp/prismatic-preview ctest --preset dev --output-on-fail
 
 ## CI and releases
 
-Pull requests run Linux Docker validation, infrastructure checks, formatting, static analysis, Gitleaks, and CodeQL. Windows and macOS runners install Qt 6.8.3, build the launcher, and run the offscreen Qt tests.
-Pull requests run Linux Docker validation, infrastructure checks, formatting, static-analysis configuration, Gitleaks, and CodeQL. The Linux image installs `nlohmann-json3-dev` and `libarchive-dev` alongside its Qt development packages. Before configuring and building the CMake harness, the Windows and macOS runners install Qt 6.8.3 and install `nlohmann-json` and `libarchive` with the repository-pinned vcpkg revision in classic mode. Native CMake configuration uses vcpkg's toolchain with `VCPKG_MANIFEST_MODE=OFF` and the same `VCPKG_TARGET_TRIPLET` used at installation. This loads vcpkg's package wrappers, including the compression dependencies required to link static libarchive on macOS, while retaining the separately installed Qt SDK. Windows also adds vcpkg's runtime DLL directory to PATH and activates its MSVC 2022 x64 build environment to match the Qt kit.
+`.github/workflows/pr-checks.yml` runs three jobs on pull requests, pushes to `main`, and a twice-weekly schedule (Monday and Thursday, 08:23 UTC):
+
+- **Linux quality and coverage** builds the `Dockerfile.ci` image (Ubuntu's Qt 6.4.2, `nlohmann-json3-dev`, and `libarchive-dev`), runs the Qt tests with coverage inside it, and runs the infrastructure smoke test. On failure it uploads the coverage report, CTest logs, and CMake configure log from the container as `linux-diagnostics`. Formatting and static-analysis checks are currently disabled in CI.
+- **Native CMake validation** runs on `windows-2022` and `macos-15`. Each runner installs Qt 6.8.3 (`qtbase` only) and installs `nlohmann-json` and `libarchive[core,bzip2,lz4,lzma,zstd]` with the repository-pinned vcpkg revision in classic mode, then configures the `dev` preset (Ninja) with vcpkg's toolchain, `VCPKG_MANIFEST_MODE=OFF`, and the installed `VCPKG_TARGET_TRIPLET`. Windows activates the MSVC 2022 x64 environment, compiles with `cl` to match the Qt kit, and adds vcpkg's runtime DLL directory to `PATH`. CTest logs are uploaded on failure.
+- **CodeQL** analyzes the C++ sources with `build-mode: none` and the `security-and-quality` query suite.
+
+The native jobs cache two directories with `actions/cache`. The Qt cache key combines the runner OS, architecture, Qt version, and `qtbase`. The vcpkg binary cache key combines the runner OS, architecture, vcpkg commit, package list, and runner image version; when only the image changes, vcpkg restores the closest older cache and rebuilds only packages whose ABI changed, and stale archives are pruned before the new cache is saved. Changes that touch only Markdown, `documents/`, agent configuration, `.vscode/`, or `LICENSE` skip this workflow. A newer push to the same pull request cancels its in-progress run.
+
+`.github/workflows/secret-scan.yml` runs Gitleaks on every pull request and push to `main`, including docs-only changes.
 
 Tags matching `v*` start the guarded GitHub Release workflow. It intentionally fails before publishing until product-owned `packaging/` scripts exist and the protected `release` environment contains the required Apple notarization configuration. Future releases will publish portable archives: Windows ZIP, macOS ZIP, and Linux `tar.gz`, along with SHA-256 checksums.
 
