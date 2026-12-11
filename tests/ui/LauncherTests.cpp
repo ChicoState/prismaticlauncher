@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
@@ -634,10 +635,10 @@ class LauncherTests : public QObject {
         QApplication::processEvents();
         auto* toggle = window.findChild<QPushButton*>("farmPackToggle");
         auto* overlay = window.findChild<QLabel*>("farmPackOverlay");
-        const auto* edit = window.findChild<QPushButton*>("editInstance");
+        const auto* toolbar = window.findChild<QLayout*>("libraryToolbar");
         const auto* browse = window.findChild<QPushButton*>("browseNexusMods");
         const auto* search = window.findChild<QLineEdit*>("instanceSearch");
-        QVERIFY(toggle && edit && browse && search);
+        QVERIFY(toggle && toolbar && browse && search);
         QVERIFY(overlay);
         QCOMPARE(toggle->text(), QString(" ChickPix"));
         QCOMPARE(toggle->accessibleName(), QString("Toggle ChickPix artwork"));
@@ -647,9 +648,9 @@ class LauncherTests : public QObject {
         const auto mask = QBitmap::fromImage(icon.createAlphaMask(Qt::ThresholdDither));
         const QRegion artwork(mask);
         QCOMPARE(artwork.boundingRect().height(), toggle->iconSize().height());
-        const int gapAfterEdit = browse->x() - edit->geometry().right() - 1;
-        const int gapAfterBrowse = toggle->x() - browse->geometry().right() - 1;
-        QCOMPARE(gapAfterBrowse, gapAfterEdit);
+        const int browseIndex = toolbar->indexOf(browse);
+        QVERIFY(browseIndex >= 0);
+        QCOMPARE(toolbar->indexOf(toggle), browseIndex + 1);
         QVERIFY(toggle->geometry().right() < search->geometry().left());
         QVERIFY(!window.findChild<QSlider*>("farmPackOpacity"));
         QVERIFY(!window.findChild<QLabel*>("farmPackOpacityLabel"));

@@ -118,7 +118,12 @@ LauncherWindow::LauncherWindow(const QString& configFile, QWidget* parent)
     setCentralWidget(pages);
     auto* browse = new QPushButton("Browse Nexus mods", library);
     browse->setObjectName("browseNexusMods");
+<<<<<<< HEAD
     ui_->libraryToolbar->insertWidget(4, browse);
+=======
+    const int chickPixIndex = ui_->libraryToolbar->indexOf(ui_->farmPackToggle);
+    ui_->libraryToolbar->insertWidget(chickPixIndex, browse);
+>>>>>>> 641d97c (Fix ChickPix toolbar placement and CI test)
     connect(browse, &QPushButton::clicked, this, [pages, nexus] {
         pages->setCurrentWidget(nexus);
         nexus->fetchMods();
