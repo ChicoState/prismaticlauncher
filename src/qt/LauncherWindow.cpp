@@ -9,11 +9,13 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
+#include <QImage>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
+#include <QRect>
 #include <QResource>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -42,6 +44,24 @@ enum InstanceItemRole {
     InstanceModdedRole,
     InstanceDirectoryRole,
 };
+
+/// @brief Renders the cropped chicken outline in the toolbar text color on transparency.
+auto chickPixIcon(const QPalette& palette) -> QIcon {
+    // Trim the source margins so the outline uses the full icon height without stretching.
+    constexpr QRect drawingBounds(48, 25, 1057, 1152);
+    // Preserve detail when Qt scales the icon for high-DPI displays.
+    constexpr int renderSize = 128;
+    const QImage drawing(":/resources/chicken-icon.jpg");
+    const auto scaled = drawing.copy(drawingBounds)
+                            .scaled(renderSize, renderSize, Qt::KeepAspectRatio,
+                                    Qt::SmoothTransformation);
+    QImage opacity = scaled.convertToFormat(QImage::Format_Grayscale8);
+    opacity.invertPixels();
+    QImage artwork(opacity.size(), QImage::Format_ARGB32);
+    artwork.fill(palette.color(QPalette::Active, QPalette::ButtonText));
+    artwork.setAlphaChannel(opacity);
+    return {QPixmap::fromImage(artwork)};
+}
 
 /// @brief Draws the instance artwork or a built-in fallback icon.
 QIcon instanceIcon(const QString& imagePath = {}) {
@@ -85,7 +105,10 @@ LauncherWindow::LauncherWindow(const QString& configFile, QWidget* parent)
         lightPalette = qApp->palette();
     }
     ui_->setupUi(this);
+    ui_->farmPackToggle->installEventFilter(this);
     applyDarkMode(config_.darkModeEnabled());
+    ui_->farmPackToggle->ensurePolished();
+    ui_->farmPackToggle->setIcon(chickPixIcon(ui_->farmPackToggle->palette()));
     auto* library = takeCentralWidget();
     auto* pages = new QStackedWidget;
     pages->setObjectName("pages");
@@ -402,6 +425,9 @@ void LauncherWindow::launchGame() {
 }
 
 bool LauncherWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == ui_->farmPackToggle && event->type() == QEvent::PaletteChange) {
+        ui_->farmPackToggle->setIcon(chickPixIcon(ui_->farmPackToggle->palette()));
+    }
     if (farmPackOverlay_ && watched == ui_->centralWidget &&
         (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
         // The library gets its actual geometry after the main window's resize event.

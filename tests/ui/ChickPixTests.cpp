@@ -81,7 +81,7 @@ class ChickPixTests : public QObject {
         qApp->setStyleSheet(QString::fromUtf8(stylesheet.readAll()));
     }
 
-    /// @brief Toggles dark appearance in Settings and restores it after reopening.
+    /// @brief Updates the ChickPix icon with the theme and restores the theme after reopening.
     void darkModeToggleChangesAppearanceAndPersists() {
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
@@ -91,7 +91,11 @@ class ChickPixTests : public QObject {
             LauncherWindow window(configFile);
             window.show();
             auto* settingsButton = window.findChild<QPushButton*>("settings");
-            QVERIFY(settingsButton);
+            const auto* chickPix = window.findChild<QPushButton*>("farmPackToggle");
+            QVERIFY(settingsButton && chickPix);
+            const auto lightIcon = chickPix->icon().pixmap(chickPix->iconSize()).toImage();
+            QVERIFY(!lightIcon.isNull());
+            QCOMPARE(lightIcon.pixelColor(0, 0).alpha(), 0);
             settingsButton->click();
             auto* settingsWindow = window.findChild<settings*>();
             QVERIFY(settingsWindow);
@@ -104,6 +108,10 @@ class ChickPixTests : public QObject {
             QVERIFY(dark->isChecked());
             QCOMPARE(dark->text(), QString("Light Mode"));
             QVERIFY(qApp->styleSheet() != originalStyle);
+            const auto darkIcon = chickPix->icon().pixmap(chickPix->iconSize()).toImage();
+            QVERIFY(!darkIcon.isNull());
+            QVERIFY(darkIcon != lightIcon);
+            QCOMPARE(darkIcon.pixelColor(0, 0).alpha(), 0);
             QSettings saved(configFile, QSettings::IniFormat);
             QVERIFY(saved.value("appearance/dark-mode").toBool());
         }

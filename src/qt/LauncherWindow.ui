@@ -99,13 +99,6 @@
          </widget>
         </item>
         <item>
-         <widget class="Line" name="instancePackSeperator">
-          <property name="orientation">
-           <enum>Qt::Vertical</enum>
-          </property>
-         </widget>
-        </item>
-        <item>
          <widget class="QPushButton" name="farmPackToggle">
           <property name="toolTip">
            <string>Toggle ChickPix artwork</string>
@@ -114,7 +107,13 @@
            <string>Toggle ChickPix artwork</string>
           </property>
           <property name="text">
-           <string>ChickPix</string>
+           <string> ChickPix</string>
+          </property>
+          <property name="iconSize">
+           <size>
+            <width>14</width>
+            <height>14</height>
+           </size>
           </property>
           <property name="checkable">
            <bool>true</bool>
