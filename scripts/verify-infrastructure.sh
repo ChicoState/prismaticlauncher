@@ -13,6 +13,7 @@ required_files=(
     Dockerfile.ci
     .github/workflows/pr-checks.yml
     .github/workflows/release.yml
+    .github/workflows/secret-scan.yml
 )
 
 for file in "${required_files[@]}"; do

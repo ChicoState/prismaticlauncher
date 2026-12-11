@@ -1,9 +1,12 @@
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QLabel>
+#include <QLockFile>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -12,7 +15,9 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
+#include "../SmapiFixtures.h"
 #include "InstanceWindow.h"
 #include "LauncherConfig.h"
 #include "LogWindow.h"
@@ -163,6 +168,301 @@ class ModInstallTests : public QObject {
         QTRY_VERIFY_WITH_TIMEOUT(!page->isBusy(), 5000);
         QCOMPARE(page->findChild<QTableWidget*>("installedMods")->rowCount(), 1);
         QCOMPARE(window.instanceName(), QString("My cozy farm"));
+    }
+
+    /// @brief Keyboard toggling persists across reopening and does not affect another instance.
+    void togglePersistsAndReservesDisabledMod() {
+        QTemporaryDir temp;
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        const auto game = temp.filePath("Game");
+        const auto first = temp.filePath("First");
+        const auto second = temp.filePath("Second");
+        writeFile(game + "/StardewValley.dll", "fixture");
+        QVERIFY(config.saveGameDirectory(game));
+        makeMod(first + "/Mods/Visuals/Cozy");
+        makeMod(second + "/Mods/Visuals/Cozy");
+        makeMod(temp.filePath("Download"));
+
+        {
+            ModInstallPage page(&config);
+            page.setModsDirectory(first + "/Mods");
+            page.show();
+            QTRY_VERIFY(!page.isBusy());
+            auto* table = page.findChild<QTableWidget*>("installedMods");
+            auto* toggle = page.findChild<QPushButton*>("toggleInstalledMod");
+            QVERIFY(toggle);
+            QVERIFY(!toggle->isEnabled());
+            table->selectRow(0);
+            QCOMPARE(table->item(0, 3)->text(), "Enabled");
+            QVERIFY(toggle->isEnabled());
+            toggle->setFocus();
+            QTest::keyClick(toggle, Qt::Key_Space);
+            QTRY_VERIFY(!page.isBusy());
+            QCOMPARE(table->item(0, 3)->text(), "Disabled");
+            QCOMPARE(toggle->text(), "Enable");
+            QVERIFY(QFileInfo::exists(first + "/DisabledMods/Visuals/Cozy/Cozy.dll"));
+            QVERIFY(QFileInfo::exists(second + "/Mods/Visuals/Cozy/Cozy.dll"));
+
+            QSignalSpy completed(&page, &ModInstallPage::operationFinished);
+            page.installSources({temp.filePath("Download")});
+            QTRY_VERIFY(!page.isBusy());
+            QCOMPARE(completed.size(), 1);
+            QVERIFY(!completed.last().first().toBool());
+            QCOMPARE(table->rowCount(), 1);
+        }
+
+        ModInstallPage reopened(&config);
+        reopened.setModsDirectory(first + "/Mods");
+        QTRY_VERIFY(!reopened.isBusy());
+        auto* table = reopened.findChild<QTableWidget*>("installedMods");
+        QCOMPARE(table->item(0, 3)->text(), "Disabled");
+        table->selectRow(0);
+        reopened.findChild<QPushButton*>("toggleInstalledMod")->click();
+        QTRY_VERIFY(!reopened.isBusy());
+        QCOMPARE(table->item(0, 3)->text(), "Enabled");
+        QVERIFY(QFileInfo::exists(first + "/Mods/Visuals/Cozy/Cozy.dll"));
+    }
+
+    /// @brief An A-to-B-to-A rebind refreshes the disk state without showing old operation
+    /// feedback.
+    void rebindDiscardsToggleFeedback() {
+        QTemporaryDir temp;
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        const auto game = temp.filePath("Game");
+        const auto first = temp.filePath("First/Mods");
+        const auto second = temp.filePath("Second/Mods");
+        writeFile(game + "/StardewValley.dll", "fixture");
+        QVERIFY(config.saveGameDirectory(game));
+        makeMod(first + "/Cozy");
+        makeMod(second + "/Cozy");
+        ModInstallPage page(&config);
+        page.setModsDirectory(first);
+        QTRY_VERIFY(!page.isBusy());
+        auto* table = page.findChild<QTableWidget*>("installedMods");
+        auto* toggle = page.findChild<QPushButton*>("toggleInstalledMod");
+        QVERIFY(toggle);
+        table->selectRow(0);
+        QSignalSpy activity(&page, &ModInstallPage::activity);
+        toggle->click();
+        QVERIFY(page.isBusy());
+        page.setModsDirectory(second);
+        page.setModsDirectory(first);
+        QVERIFY(!toggle->isEnabled());
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(table->rowCount(), 1);
+        QCOMPARE(table->item(0, 3)->text(), "Disabled");
+        QVERIFY(QFileInfo::exists(second + "/Cozy/Cozy.dll"));
+        QVERIFY(activity.isEmpty());
+        QVERIFY(page.findChild<QPlainTextEdit*>("modInstallResult")->toPlainText().isEmpty());
+    }
+
+    /// @brief The running flag blocks changes, and a failed rename leaves the enabled row intact.
+    void runningAndFailedToggleLeaveStateUnchanged() {
+        QTemporaryDir temp;
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        const auto game = temp.filePath("Game");
+        const auto instance = temp.filePath("Farm");
+        writeFile(game + "/StardewValley.dll", "fixture");
+        QVERIFY(config.saveGameDirectory(game));
+        makeMod(instance + "/Mods/Cozy");
+        writeFile(instance + "/DisabledMods/Cozy", "conflict");
+        makeMod(temp.filePath("Download"));
+        ModInstallPage page(&config);
+        page.setModsDirectory(instance + "/Mods");
+        QTRY_VERIFY(!page.isBusy());
+        auto* table = page.findChild<QTableWidget*>("installedMods");
+        auto* toggle = page.findChild<QPushButton*>("toggleInstalledMod");
+        QVERIFY(toggle);
+        table->selectRow(0);
+
+        page.setMutationBlocked(true);
+        QVERIFY(!toggle->isEnabled());
+        QVERIFY(!page.findChild<QPushButton*>("installModFiles")->isEnabled());
+        QVERIFY(page.findChild<QPushButton*>("refreshInstalledMods")->isEnabled());
+        page.installSources({temp.filePath("Download")});
+        QVERIFY(!page.isBusy());
+        page.setMutationBlocked(false);
+        QVERIFY(toggle->isEnabled());
+
+        QSignalSpy completed(&page, &ModInstallPage::operationFinished);
+        toggle->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(completed.size(), 1);
+        QVERIFY(!completed.last().first().toBool());
+        QCOMPARE(table->item(0, 3)->text(), "Enabled");
+        QCOMPARE(toggle->text(), "Disable");
+        QVERIFY(QFileInfo::exists(instance + "/Mods/Cozy/Cozy.dll"));
+        QVERIFY(page.findChild<QPlainTextEdit*>("modInstallResult")
+                    ->toPlainText()
+                    .contains("Could not change mod state"));
+    }
+
+    /// @brief A supported SMAPI can save and reset local preference without clearing inheritance.
+    void preferenceShowsInheritanceAndSavesOnlyLocally() {
+        QTemporaryDir temp;
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        const auto game = temp.filePath("Game");
+        const auto mods = temp.filePath("Farm/Mods");
+        writeFile(game + "/StardewValley.dll", "fixture");
+        QVERIFY(config.saveGameDirectory(game));
+        QVERIFY(TestSmapi::createSmapiFixture(game, {4, 2, 0, {}}, {4, 2, 0, {}}));
+        const auto basePath = game + "/smapi-internal/config.json";
+        const QByteArray baseJson = R"({"ModsToLoadEarly":["Test.Cozy"]})";
+        writeFile(basePath, baseJson);
+        const auto sharedPath = game + "/smapi-internal/config.user.json";
+        const QByteArray sharedJson = R"({"ModsToLoadLate":["Other.Mod"]})";
+        writeFile(sharedPath, sharedJson);
+        makeMod(mods + "/Cozy");
+        ModInstallPage page(&config);
+        page.setModsDirectory(mods);
+        page.show();
+        QTRY_VERIFY(!page.isBusy());
+        auto* advanced = page.findChild<QPushButton*>("modAdvanced");
+        QVERIFY(advanced);
+        page.findChild<QTableWidget*>("installedMods")->selectRow(0);
+        advanced->click();
+        auto* preference = page.findChild<QComboBox*>("modLoadPreference");
+        auto* save = page.findChild<QPushButton*>("saveModLoadPreference");
+        auto* detail = page.findChild<QLabel*>("modLoadPreferenceStatus");
+        QVERIFY(preference && save && detail);
+        QCOMPARE(preference->currentText(), "Default");
+        QVERIFY(detail->text().contains("Inherited: Prefer early"));
+        preference->setCurrentIndex(preference->findText("Prefer late"));
+        QVERIFY(detail->text().contains("takes precedence"));
+        QVERIFY(save->isEnabled());
+
+        {
+            QString error;
+            const auto competingLock = ModInstaller::lockInstance(mods, &error);
+            QVERIFY2(competingLock != nullptr, qPrintable(error));
+            QSignalSpy completed(&page, &ModInstallPage::operationFinished);
+            save->click();
+            QTRY_VERIFY(!page.isBusy());
+            QCOMPARE(completed.size(), 1);
+            QVERIFY(!completed.last().first().toBool());
+            QCOMPARE(preference->currentText(), "Default");
+            QVERIFY(!QFileInfo::exists(mods + "/SMAPI-config.json"));
+        }
+
+        // A skipped late-arriving manifest could conceal a second copy of the selected ID.
+        const auto unverified = mods + "/Unverified";
+        makeMod(unverified);
+        writeFile(unverified + "/MaNiFeSt.JsOn", "{ invalid");
+        preference->setCurrentIndex(preference->findText("Prefer late"));
+        save->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(preference->currentText(), "Default");
+        QVERIFY(!QFileInfo::exists(mods + "/SMAPI-config.json"));
+        const auto failure = page.findChild<QPlainTextEdit*>("modInstallResult")->toPlainText();
+        QVERIFY(failure.contains("Resolve these inventory warnings"));
+        QVERIFY(failure.contains(unverified));
+        QVERIFY(QDir(unverified).removeRecursively());
+
+        preference->setCurrentIndex(preference->findText("Prefer late"));
+        save->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(preference->currentText(), "Prefer late");
+        QFile local(mods + "/SMAPI-config.json");
+        QVERIFY(local.open(QIODevice::ReadOnly));
+        QVERIFY(local.readAll().contains("Test.Cozy"));
+        local.close();
+        QFile shared(sharedPath);
+        QVERIFY(shared.open(QIODevice::ReadOnly));
+        QCOMPARE(shared.readAll(), sharedJson);
+        QFile base(basePath);
+        QVERIFY(base.open(QIODevice::ReadOnly));
+        QCOMPARE(base.readAll(), baseJson);
+
+        auto* toggle = page.findChild<QPushButton*>("toggleInstalledMod");
+        toggle->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(toggle->text(), "Enable");
+        QCOMPARE(preference->currentText(), "Prefer late");
+        toggle->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(toggle->text(), "Disable");
+        QCOMPARE(preference->currentText(), "Prefer late");
+
+        preference->setCurrentIndex(preference->findText("Default"));
+        save->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(preference->currentText(), "Default");
+        QVERIFY(detail->text().contains("Inherited: Prefer early"));
+        QSignalSpy console(&page, &ModInstallPage::consoleRequested);
+        page.findChild<QPushButton*>("openModConsole")->click();
+        QCOMPARE(console.size(), 1);
+    }
+
+    /// @brief A framework disable requires current approval and never cascades to dependents.
+    void disableRequiredFrameworkWarnsAndDoesNotCascade() {
+        QTemporaryDir temp;
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        const auto game = temp.filePath("Game");
+        const auto mods = temp.filePath("Farm/Mods");
+        writeFile(game + "/StardewValley.dll", "fixture");
+        QVERIFY(config.saveGameDirectory(game));
+        makeMod(mods + "/Cozy");
+        ModInstallPage page(&config);
+        page.setModsDirectory(mods);
+        QTRY_VERIFY(!page.isBusy());
+        auto* table = page.findChild<QTableWidget*>("installedMods");
+        auto* toggle = page.findChild<QPushButton*>("toggleInstalledMod");
+        QVERIFY(toggle);
+        table->selectRow(0);
+
+        // A dependent added after the table was read was never confirmed by the user.
+        writeFile(mods + "/Pack/manifest.json",
+                  R"({"Name":"Portrait pack","Author":"Test","Version":"1.0.0",
+                    "Description":"Fixture","UniqueID":"Test.Pack",
+                    "ContentPackFor":{"UniqueID":"Test.Cozy"}})");
+        QSignalSpy completed(&page, &ModInstallPage::operationFinished);
+        toggle->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(completed.size(), 1);
+        QVERIFY(!completed.last().first().toBool());
+        QCOMPARE(table->rowCount(), 2);
+        QCOMPARE(table->item(0, 3)->text(), "Enabled");
+
+        QString warning;
+        QTimer::singleShot(0, &page, [&warning] {
+            auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!prompt) return;
+            warning = prompt->informativeText();
+            prompt->button(QMessageBox::Cancel)->click();
+        });
+        toggle->click();
+        QVERIFY(warning.contains("Portrait pack"));
+        QVERIFY(!page.isBusy());
+        QCOMPARE(table->item(0, 3)->text(), "Enabled");
+
+        const auto otherMods = temp.filePath("Other/Mods");
+        makeMod(otherMods + "/Cozy");
+        QTimer::singleShot(0, &page, [&page, &mods, &otherMods] {
+            auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!prompt) return;
+            page.setModsDirectory(otherMods);
+            page.setModsDirectory(mods);
+            prompt->button(QMessageBox::Yes)->click();
+        });
+        toggle->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(table->item(0, 3)->text(), "Enabled");
+        QVERIFY(QFileInfo::exists(otherMods + "/Cozy/Cozy.dll"));
+        table->selectRow(0);
+
+        QTimer::singleShot(0, &page, [] {
+            auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (prompt) prompt->button(QMessageBox::Yes)->click();
+        });
+        toggle->click();
+        QTRY_VERIFY(!page.isBusy());
+        QCOMPARE(table->item(0, 3)->text(), "Disabled");
+        QCOMPARE(table->item(1, 3)->text(), "Enabled");
+        table->selectRow(1);
+        auto* diagnostics = page.findChild<QPlainTextEdit*>("modDependencyDiagnostics");
+        QVERIFY(diagnostics);
+        QVERIFY(diagnostics->toPlainText().contains("Test.Cozy"));
+        QVERIFY(diagnostics->toPlainText().contains("disabled"));
     }
 
     /// @brief An invalid explicit destination never falls back to shared mods after a pending read.

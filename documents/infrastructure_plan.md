@@ -112,8 +112,8 @@ These are developer-workstation prerequisites that will not be supplied by the p
 
 ### A. Automated pull-request checks
 
-- **Future workflow file:** `.github/workflows/pr-checks.yml`
-- **Trigger:** `pull_request`; optionally `push` to the protected default branch for post-merge confirmation.
+- **Workflow files:** `.github/workflows/pr-checks.yml` for build, test, and CodeQL jobs; `.github/workflows/secret-scan.yml` for Gitleaks.
+- **Trigger:** `pull_request` and `push` to the protected default branch for post-merge confirmation, plus a twice-weekly schedule that runs scheduled CodeQL and keeps caches warm. `pr-checks.yml` skips docs-only and agent-configuration changes; `secret-scan.yml` has no path filters. A newer push to a pull request cancels its superseded run. If required status checks are added to branch protection, replace the path filters with a job-level change check so skipped runs do not block merging.
 - **Runner or matrix:** Ubuntu runner for the Docker/Linux build and coverage; Windows and macOS runners for native configure/build/test validation where Qt setup time is acceptable.
 - **Permissions:** Default to `contents: read`; grant only the narrow permissions required for CodeQL result upload and Dependabot pull requests.
 - **Planned jobs in order:**
@@ -123,7 +123,7 @@ These are developer-workstation prerequisites that will not be supplied by the p
   4. Configure, build, and run applicable CTest suites on Windows and macOS native runners.
   5. Upload CTest logs, Qt UI-test screenshots when produced, and coverage artifacts on failures.
 - **Service containers:** None.
-- **Caching:** Cache vcpkg download/binary caches and Qt/tooling caches only when keys include OS, compiler, Qt version, vcpkg baseline, and manifest inputs.
+- **Caching:** Cache vcpkg download/binary caches and Qt/tooling caches only when keys include OS, compiler, Qt version, vcpkg baseline, and manifest inputs. Implemented for the native runners: a Qt `qtbase` cache keyed by OS, architecture, and Qt version, and a vcpkg binary cache keyed by OS, architecture, vcpkg commit, package list, and runner image version (which identifies the compiler).
 - **Coverage and analysis reporting:** Publish Linux gcovr summary and retain HTML/XML reports as artifacts; surface tool failures as required checks.
 - **Failure artifacts:** CTest JUnit/XML logs, coverage output, build logs, and UI-test screenshots or traces when available.
 - **Checks that should block merging:** Formatting, static analysis, secret scan, CodeQL, successful Linux build/tests, coverage policy, and successful native build/tests for supported OS runners.

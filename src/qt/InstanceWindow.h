@@ -7,6 +7,7 @@
 #include "LauncherConfig.h"
 
 class LogWindow;
+class QLabel;
 class NexusPage;
 class ModInstallPage;
 class QTabWidget;
@@ -56,6 +57,10 @@ class InstanceWindow : public QMainWindow {
     void connectSignals();
     /// @brief Displays the configured game folder and whether that directory currently exists.
     void refreshPathStatus();
+    /// @brief Blocks mutations only when the currently displayed instance is running.
+    void refreshModMutationState();
+    /// @brief Hides another instance's console without interrupting its output capture.
+    void refreshConsoleVisibility();
 
     NexusPage* mods_;
     ModInstallPage* installedMods_;
@@ -67,5 +72,8 @@ class InstanceWindow : public QMainWindow {
     LauncherConfig* config_;
     std::unique_ptr<Ui::InstanceWindow> ui_;
     LogWindow* logWindow_;
+    QLabel* consoleNotice_;
     QPointer<QProcess> process_;
+    QString runningModsDirectory_;
+    QString consoleInstanceDirectory_;
 };

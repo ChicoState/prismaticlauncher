@@ -11,7 +11,7 @@ Prismatic Launcher is a C++20/Qt 6 desktop project with application sources, tes
 - `scripts/` — infrastructure checks and Linux CI entrypoint.
 - `tests/infrastructure/`, `tests/ui/`, `tests/smapi/` — infrastructure checks and Qt application/service tests.
 - `Dockerfile.ci`, `.dockerignore` — Linux validation infrastructure only.
-- `.github/workflows/pr-checks.yml`, `.github/workflows/release.yml` — CI and guarded release workflows.
+- `.github/workflows/pr-checks.yml`, `.github/workflows/secret-scan.yml`, `.github/workflows/release.yml` — CI, secret-scan, and guarded release workflows.
 - `README.md`, `documents/infrastructure_plan.md` — developer documentation and approved infrastructure plan.
 - `.agents/skills/` — local skill instructions.
 - `.agents/*.toml` — existing agent role definitions.
@@ -92,7 +92,7 @@ docker build --pull=false -f Dockerfile.ci -t prismaticlauncher-ci:local .
 docker run --rm prismaticlauncher-ci:local
 ```
 
-CI mirrors these checks in `.github/workflows/pr-checks.yml`. No service lifecycle is required: the Docker image is disposable, starts no daemon, exposes no ports, and should be removed with `docker image rm prismaticlauncher-ci:local` when no longer needed.
+CI mirrors these checks in `.github/workflows/pr-checks.yml` and `.github/workflows/secret-scan.yml`. No service lifecycle is required: the Docker image is disposable, starts no daemon, exposes no ports, and should be removed with `docker image rm prismaticlauncher-ci:local` when no longer needed.
 
 ## Change checklist
 

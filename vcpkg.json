@@ -3,7 +3,11 @@
   "version-string": "0.0.0",
   "description": "Infrastructure manifest for the future Prismatic Launcher Qt desktop application.",
   "dependencies": [
-    "libarchive",
+    {
+      "name": "libarchive",
+      "default-features": false,
+      "features": ["bzip2", "lz4", "lzma", "zstd"]
+    },
     "nlohmann-json",
     "qtbase"
   ]
