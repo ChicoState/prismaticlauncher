@@ -54,7 +54,7 @@ class LauncherWindow : public QMainWindow {
     void reloadChickPix();
     /// @brief Resizes and positions the cached ChickPix image without reading image files.
     void refreshFarmPackOverlay();
-    /// @brief Refreshes ChickPix when the library page receives its final size or becomes visible.
+    /// @brief Updates the ChickPix icon after palette changes and the artwork after layout changes.
     /// @return True if the base filter consumes the event, or false to continue normal dispatch.
     bool eventFilter(QObject* watched, QEvent* event) override;
 

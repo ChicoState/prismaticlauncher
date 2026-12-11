@@ -1,3 +1,4 @@
+#include <QBitmap>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialog>
@@ -6,11 +7,13 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegion>
 #include <QSettings>
 #include <QSlider>
 #include <QStackedWidget>
@@ -620,7 +623,7 @@ class LauncherTests : public QObject {
         QVERIFY(!instanceWindow->isVisible());
     }
 
-    /// @brief Keeps the main-menu ChickPix toggle persistent while opacity lives only in settings.
+    /// @brief Shows the persistent ChickPix icon and label directly after Browse Nexus Mods.
     void farmPackToggleIsAvailableAndPersistent() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -632,9 +635,23 @@ class LauncherTests : public QObject {
         QApplication::processEvents();
         auto* toggle = window.findChild<QPushButton*>("farmPackToggle");
         auto* overlay = window.findChild<QLabel*>("farmPackOverlay");
-        QVERIFY(toggle);
+        const auto* toolbar = window.findChild<QLayout*>("libraryToolbar");
+        const auto* browse = window.findChild<QPushButton*>("browseNexusMods");
+        const auto* search = window.findChild<QLineEdit*>("instanceSearch");
+        QVERIFY(toggle && toolbar && browse && search);
         QVERIFY(overlay);
-        QCOMPARE(toggle->text(), QString("ChickPix"));
+        QCOMPARE(toggle->text(), QString(" ChickPix"));
+        QCOMPARE(toggle->accessibleName(), QString("Toggle ChickPix artwork"));
+        QCOMPARE(toggle->iconSize(), QSize(14, 14));
+        const auto icon = toggle->icon().pixmap(toggle->iconSize()).toImage();
+        QVERIFY(!icon.isNull());
+        const auto mask = QBitmap::fromImage(icon.createAlphaMask(Qt::ThresholdDither));
+        const QRegion artwork(mask);
+        QCOMPARE(artwork.boundingRect().height(), toggle->iconSize().height());
+        const int browseIndex = toolbar->indexOf(browse);
+        QVERIFY(browseIndex >= 0);
+        QCOMPARE(toolbar->indexOf(toggle), browseIndex + 1);
+        QVERIFY(toggle->geometry().right() < search->geometry().left());
         QVERIFY(!window.findChild<QSlider*>("farmPackOpacity"));
         QVERIFY(!window.findChild<QLabel*>("farmPackOpacityLabel"));
         QVERIFY(toggle->isCheckable());
