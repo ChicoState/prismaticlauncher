@@ -47,6 +47,5 @@ clang-tidy*.yaml
 .DS_Store
 Thumbs.db
 .idea/
-.vscode/*
-!.vscode/settings.json
+.vscode/
 .agent-merge-line-endings.py

@@ -11,11 +11,11 @@ Prismatic Launcher is a C++20/Qt 6 desktop project with application sources, tes
 - `scripts/` — infrastructure checks and Linux CI entrypoint.
 - `tests/infrastructure/`, `tests/ui/`, `tests/smapi/` — infrastructure checks and Qt application/service tests.
 - `Dockerfile.ci`, `.dockerignore` — Linux validation infrastructure only.
-- `.github/workflows/pr-checks.yml`, `.github/workflows/release.yml` — CI and guarded release workflows.
+- `.github/workflows/pr-checks.yml`, `.github/workflows/secret-scan.yml`, `.github/workflows/release.yml` — CI, secret-scan, and guarded release workflows.
 - `README.md`, `documents/infrastructure_plan.md` — developer documentation and approved infrastructure plan.
 - `.agents/skills/` — local skill instructions.
 - `.agents/*.toml` — existing agent role definitions.
-- `.github/agents/*.agent.md` — generated VS Code agent roles; regenerate with `python3 scripts/sync-vscode-agents.py` (Python 3.11+), verify with `--check`. Role sources are `.agents/*.toml` and `.codex/agents/*.toml`. The command also validates canonical skills in `.agents/skills/`; do not create duplicate skill entries under `.github/skills/`.
+- `.github/agents/*.agent.md`, `.claude/agents/*.md` — generated VS Code agent roles and Claude Code subagents; regenerate both with `python3 scripts/sync-vscode-agents.py` (Python 3.11+), verify with `--check`, and do not hand-edit them. Role sources are `.agents/*.toml` and `.codex/agents/*.toml`; Claude exports omit the Codex `model` and rewrite Codex session wording through the script's replacement table. The command also validates canonical skills in `.agents/skills/`; do not create duplicate skill entries under `.github/skills/`.
 - `.codex/agents/*.toml`, `.codex/config.toml` — native Codex feature workers and project delegation settings.
 - `documents/templates/feature-request.md` — reusable feature request template.
 - `src/qt/`, `src/smapi/` — native Qt application and SMAPI services.
@@ -92,7 +92,7 @@ docker build --pull=false -f Dockerfile.ci -t prismaticlauncher-ci:local .
 docker run --rm prismaticlauncher-ci:local
 ```
 
-CI mirrors these checks in `.github/workflows/pr-checks.yml`. No service lifecycle is required: the Docker image is disposable, starts no daemon, exposes no ports, and should be removed with `docker image rm prismaticlauncher-ci:local` when no longer needed.
+CI mirrors these checks in `.github/workflows/pr-checks.yml` and `.github/workflows/secret-scan.yml`. No service lifecycle is required: the Docker image is disposable, starts no daemon, exposes no ports, and should be removed with `docker image rm prismaticlauncher-ci:local` when no longer needed.
 
 ## Change checklist
 

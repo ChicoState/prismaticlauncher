@@ -2,7 +2,10 @@
 
 #include <QComboBox>
 #include <QDir>
+#include <QEventLoopLocker>
 #include <QFileInfo>
+#include <QLabel>
+#include <QLockFile>
 #include <QMessageBox>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -13,6 +16,7 @@
 
 #include "LogWindow.h"
 #include "ModInstallPage.h"
+#include "ModInstaller.h"
 #include "NexusPage.h"
 #include "SmapiDetector.h"
 #include "ui_InstanceWindow.h"
@@ -34,6 +38,10 @@ InstanceWindow::InstanceWindow(const QString& name, bool modded, LauncherConfig*
     modTabs_->addTab(installedMods_, "Installed");
     modTabs_->addTab(mods_, "Browse Nexus");
     ui_->modsLayout->addWidget(modTabs_);
+    consoleNotice_ = new QLabel("Launch this instance to see its console output.", this);
+    consoleNotice_->setWordWrap(true);
+    consoleNotice_->hide();
+    ui_->logsLayout->addWidget(consoleNotice_);
     ui_->logsLayout->addWidget(logWindow_);
     // Keep the sidebar compact so both mod panes fit at the minimum window size.
     ui_->navigation->setFixedWidth(120);
@@ -53,8 +61,18 @@ void InstanceWindow::connectSignals() {
             mods_->fetchMods();
         }
     });
-    connect(installedMods_, &ModInstallPage::activity, logWindow_,
-            [this](const QString& message) { logWindow_->appendMessage(message); });
+    connect(installedMods_, &ModInstallPage::activity, logWindow_, [this](const QString& message) {
+        if (!consoleInstanceDirectory_.isEmpty() && consoleInstanceDirectory_ != instanceDirectory_)
+            return;
+        logWindow_->appendMessage(message);
+    });
+    connect(installedMods_, &ModInstallPage::consoleRequested, this, [this] {
+        if (consoleInstanceDirectory_ != instanceDirectory_) {
+            statusBar()->showMessage("Launch this instance to inspect its SMAPI console.");
+            return;
+        }
+        selectTab(ui_->detailPages->indexOf(ui_->logsPage));
+    });
     connect(ui_->backToLibrary, &QPushButton::clicked, this, &QWidget::close);
     connect(ui_->playDetailInstance, &QPushButton::clicked, this, &InstanceWindow::launchGame);
     connect(ui_->openSettings, &QPushButton::clicked, this, &InstanceWindow::settingsRequested);
@@ -76,8 +94,24 @@ void InstanceWindow::setInstance(const QString& name, bool modded) {
 void InstanceWindow::setInstanceDirectory(const QString& directory) {
     explicitInstanceDirectory_ = true;
     instanceDirectory_ = directory.isEmpty() ? QString{} : QDir(directory).absolutePath();
+    if (consoleInstanceDirectory_.isEmpty()) consoleInstanceDirectory_ = instanceDirectory_;
     installedMods_->setModsDirectory(
         instanceDirectory_.isEmpty() ? QString{} : QDir(instanceDirectory_).filePath("Mods"));
+    refreshModMutationState();
+    refreshConsoleVisibility();
+}
+
+void InstanceWindow::refreshModMutationState() {
+    const auto mods = QDir(instanceDirectory_).filePath("Mods");
+    installedMods_->setMutationBlocked(!runningModsDirectory_.isEmpty() &&
+                                       runningModsDirectory_ == mods);
+}
+
+void InstanceWindow::refreshConsoleVisibility() {
+    const bool otherInstance =
+        !consoleInstanceDirectory_.isEmpty() && consoleInstanceDirectory_ != instanceDirectory_;
+    logWindow_->setVisible(!otherInstance);
+    consoleNotice_->setVisible(otherInstance);
 }
 
 QString InstanceWindow::instanceName() const { return instanceName_; }
@@ -111,9 +145,17 @@ void InstanceWindow::launchGame() {
     // Select before validation so duplicate attempts and launch failures share the console.
     selectTab(ui_->detailPages->indexOf(ui_->logsPage));
     if (process_ && process_->state() != QProcess::NotRunning) {
-        logWindow_->appendMessage("A game is already running from this launcher.",
-                                  LogWindow::Severity::Warn);
+        const auto message = "A game is already running from this launcher.";
+        if (consoleInstanceDirectory_ == instanceDirectory_)
+            logWindow_->appendMessage(message, LogWindow::Severity::Warn);
+        else
+            statusBar()->showMessage(message);
         return;
+    }
+    if (consoleInstanceDirectory_ != instanceDirectory_) {
+        logWindow_->clearHistory();
+        consoleInstanceDirectory_ = instanceDirectory_;
+        refreshConsoleVisibility();
     }
     const auto directory = config_->gameDirectory();
     const bool modded = ui_->launchMode->currentIndex() == 1;
@@ -155,10 +197,38 @@ void InstanceWindow::launchGame() {
         return;
     }
 
+    QString modsDirectory;
+    std::shared_ptr<QLockFile> instanceLock;
+    if (modded && explicitInstanceDirectory_) {
+        modsDirectory = QDir(instanceDirectory_).filePath("Mods");
+        QString error;
+        instanceLock = ModInstaller::lockInstance(modsDirectory, &error);
+        if (!instanceLock) {
+            logWindow_->appendMessage(error, LogWindow::Severity::Warn);
+            return;
+        }
+    }
+
     // The process has no window parent: closing or destroying the UI must not kill the game.
     // The process drains its pipes independently and deletes itself when it exits.
     auto* child = new QProcess;
     process_ = child;
+    runningModsDirectory_ = modsDirectory;
+    refreshModMutationState();
+    // Keep the launcher lock owner alive on last-window close until SMAPI exits.
+    auto quitGuard = instanceLock ? std::make_shared<QEventLoopLocker>() : nullptr;
+    connect(child, &QProcess::stateChanged, child,
+            [instanceLock = std::move(instanceLock),
+             quitGuard = std::move(quitGuard)](QProcess::ProcessState state) mutable {
+                if (state != QProcess::NotRunning) return;
+                instanceLock.reset();
+                quitGuard.reset();
+            });
+    connect(child, &QProcess::stateChanged, this, [this](QProcess::ProcessState state) {
+        if (state != QProcess::NotRunning) return;
+        runningModsDirectory_.clear();
+        refreshModMutationState();
+    });
     child->setProgram(executable);
     child->setWorkingDirectory(directory);
     child->setProcessChannelMode(QProcess::MergedChannels);
@@ -168,8 +238,7 @@ void InstanceWindow::launchGame() {
         // SMAPI's supported developer output includes severity and trace records.
         // Ordinary console prefixes contain only the mod name, losing severity in pipes.
         QStringList arguments{"--developer-mode"};
-        if (explicitInstanceDirectory_)
-            arguments.append({"--mods-path", QDir(instanceDirectory_).filePath("Mods")});
+        if (explicitInstanceDirectory_) arguments.append({"--mods-path", modsDirectory});
         child->setArguments(arguments);
     }
     child->setProcessEnvironment(environment);

@@ -38,6 +38,9 @@ class LauncherWindow : public QMainWindow {
     void appendInstance(const InstanceRecord& record);
     /// @brief Validates and saves a named instance before publishing its card and detail window.
     void addInstance();
+    /// @brief Confirms removal of the visible selected instance and discards cached instance
+    /// details.
+    void deleteInstance();
     /// @brief Opens the selected saved instance with its own mods directory.
     void openInstanceWindow(int tab = 0);
     /// @brief Shows launcher settings and applies successful ChickPix saves to the library.

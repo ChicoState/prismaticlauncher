@@ -2,67 +2,179 @@ name: Pull request checks
 
 on:
   pull_request:
+    # Docs and agent configuration are not compiled into the app.
+    paths-ignore:
+      - '**.md'
+      - 'documents/**'
+      - '.agents/**'
+      - '.claude/**'
+      - '.codex/**'
+      - '.github/agents/**'
+      - '.vscode/**'
+      - 'LICENSE'
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'documents/**'
+      - '.agents/**'
+      - '.claude/**'
+      - '.codex/**'
+      - '.github/agents/**'
+      - '.vscode/**'
+      - 'LICENSE'
+  schedule:
+    # Mon/Thu runs keep the Qt and vcpkg caches from expiring and provide the scheduled CodeQL scan.
+    - cron: '23 8 * * 1,4'
+
+concurrency:
+  # Cancel superseded runs of the same PR; main pushes and scheduled runs get unique groups.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
+
+env:
+  QT_VERSION: '6.8.3'
+  # Keep in sync with vcpkg-configuration.json and ARG VCPKG_COMMIT in Dockerfile.ci.
+  VCPKG_COMMIT: e0a6b8572cf0ac716fdc11466522cf744e97e0bd
+  # Classic-mode packages for the native jobs; keep the libarchive features in sync with vcpkg.json.
+  VCPKG_CI_PACKAGES: nlohmann-json libarchive[core,bzip2,lz4,lzma,zstd]
 
 jobs:
   quality:
     name: Linux quality and coverage
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Build Linux validation image
         run: docker build --pull=false -f Dockerfile.ci -t prismaticlauncher-ci:ci .
       - name: Run Linux validation
-        run: docker run --rm prismaticlauncher-ci:ci
+        # The container is kept so diagnostics can be copied out if validation fails.
+        run: docker run --name prismatic-linux-validation prismaticlauncher-ci:ci
       - name: Run infrastructure smoke test
         run: docker run --rm --entrypoint bash prismaticlauncher-ci:ci -lc ./scripts/verify-infrastructure.sh
       # - name: Check formatting
       # run: docker run --rm --entrypoint bash prismaticlauncher-ci:ci -lc ./scripts/format-check.sh
       # - name: Run static analysis
       #  run: docker run --rm --entrypoint bash prismaticlauncher-ci:ci -lc ./scripts/static-analysis.sh
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          mkdir -p diagnostics
+          docker cp prismatic-linux-validation:/workspace/coverage diagnostics/ || true
+          docker cp prismatic-linux-validation:/workspace/build/coverage/Testing diagnostics/ || true
+          docker cp prismatic-linux-validation:/workspace/build/coverage/CMakeFiles/CMakeConfigureLog.yaml diagnostics/ || true
       - name: Upload diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: linux-diagnostics
-          path: |
-            coverage/
-            build/
+          path: diagnostics/
           if-no-files-found: ignore
+      - name: Remove validation container
+        if: always()
+        run: docker rm --force prismatic-linux-validation || true
 
   native-build:
     name: Native CMake validation (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2022, macos-15]
+    env:
+      VCPKG_BINARY_CACHE_DIR: ${{ github.workspace }}/build/vcpkg-binary-cache
     steps:
       - uses: actions/checkout@v7
-      - name: Install Qt 6.8.3
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          cache: true
-      - name: Activate MSVC 2022
-        if: matrix.os == 'windows-2022'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-          vsversion: '2022'
       - name: Check out pinned vcpkg
         uses: actions/checkout@v7
         with:
           repository: microsoft/vcpkg
-          ref: e0a6b8572cf0ac716fdc11466522cf744e97e0bd
+          ref: ${{ env.VCPKG_COMMIT }}
           path: build/vcpkg
+
+      - name: Restore Qt cache
+        id: qt-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.workspace }}/Qt
+          key: qt-${{ runner.os }}-${{ runner.arch }}-${{ env.QT_VERSION }}-qtbase-v1
+      - name: Install Qt ${{ env.QT_VERSION }}
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          archives: qtbase
+          cache: false
+      - name: Save Qt cache
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.workspace }}/Qt
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+      - name: Export Qt environment
+        shell: pwsh
+        run: |
+          # Recreate the environment install-qt-action sets so cache hits and misses behave the same.
+          $qtVersionDir = Join-Path $env:RUNNER_WORKSPACE "Qt/$env:QT_VERSION"
+          $qtRoots = @(Get-ChildItem -Path $qtVersionDir -Directory -ErrorAction SilentlyContinue)
+          if ($qtRoots.Count -ne 1) {
+            Write-Error "Expected one Qt kit under $qtVersionDir, found $($qtRoots.Count)."
+            exit 1
+          }
+          $qtRoot = $qtRoots[0].FullName
+          $qtConfig = Join-Path $qtRoot 'lib/cmake/Qt6/Qt6Config.cmake'
+          if (-not (Test-Path $qtConfig)) {
+            Write-Error "Qt kit at $qtRoot is incomplete: $qtConfig is missing."
+            exit 1
+          }
+          "QT_ROOT_DIR=$qtRoot" >> $env:GITHUB_ENV
+          "QT_PLUGIN_PATH=$(Join-Path $qtRoot 'plugins')" >> $env:GITHUB_ENV
+          "QML2_IMPORT_PATH=$(Join-Path $qtRoot 'qml')" >> $env:GITHUB_ENV
+          "CMAKE_PREFIX_PATH=$qtRoot" >> $env:GITHUB_ENV
+          # Windows tests load the Qt DLLs from PATH.
+          (Join-Path $qtRoot 'bin') >> $env:GITHUB_PATH
+
+      - name: Activate MSVC 2022
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          vsversion: '2022'
+      - name: Select MSVC compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # The Qt kit is built with MSVC 2022, so keep CMake from picking another compiler on PATH.
+        run: '"CXX=cl" >> $env:GITHUB_ENV'
+
+      - name: Compute vcpkg cache key inputs
+        id: cache-inputs
+        shell: bash
+        run: |
+          # Runner image updates can change the compiler, which changes vcpkg package ABIs.
+          echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+          # Cache keys cannot contain commas, so reduce the package spec to a readable token.
+          echo "packages=${VCPKG_CI_PACKAGES//[^A-Za-z0-9]/-}" >> "$GITHUB_OUTPUT"
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.VCPKG_BINARY_CACHE_DIR }}
+          # Every input that changes the needed archives is in the primary key, because an exact hit never re-saves.
+          key: vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_COMMIT }}-${{ steps.cache-inputs.outputs.packages }}-${{ steps.cache-inputs.outputs.image }}
+          # Fallbacks let vcpkg reuse archives whose ABI did not change.
+          restore-keys: |
+            vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_COMMIT }}-${{ steps.cache-inputs.outputs.packages }}-
+            vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_COMMIT }}-
       - name: Install JSON and archive dependencies
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_BINARY_CACHE_DIR | Out-Null
+          $env:VCPKG_BINARY_SOURCES = "clear;files,$($env:VCPKG_BINARY_CACHE_DIR),readwrite"
           $vcpkg = Join-Path $PWD 'build/vcpkg'
           if ($IsWindows) {
             & "$vcpkg/bootstrap-vcpkg.bat" -disableMetrics
@@ -72,65 +184,71 @@ jobs:
             $triplet = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64-osx' } else { 'x64-osx' }
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$vcpkg/vcpkg" install nlohmann-json libarchive --classic "--triplet=$triplet"
+          # Splat the specs so PowerShell does not split libarchive[...] on its commas.
+          $packages = $env:VCPKG_CI_PACKAGES -split '\s+' | Where-Object { $_ }
+          & "$vcpkg/vcpkg" install @packages --classic "--triplet=$triplet"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "VCPKG_TARGET_TRIPLET=$triplet" >> $env:GITHUB_ENV
           if ($IsWindows) { "$vcpkg/installed/$triplet/bin" >> $env:GITHUB_PATH }
+      - name: Prune stale vcpkg archives
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          # Fallback restores can carry archives for outdated ABIs; keep only the installed ones.
+          $statusFile = 'build/vcpkg/installed/vcpkg/status'
+          $currentAbis = @(Select-String -Path $statusFile -Pattern '^Abi:\s*(\S+)' |
+              ForEach-Object { $_.Matches[0].Groups[1].Value })
+          if ($currentAbis.Count -eq 0) {
+              Write-Warning 'No installed package ABIs found; skipping vcpkg cache pruning.'
+              exit 0
+          }
+          Get-ChildItem -Path $env:VCPKG_BINARY_CACHE_DIR -Recurse -File -Filter '*.zip' |
+              Where-Object { $currentAbis -notcontains $_.BaseName } |
+              Remove-Item -Force
+      - name: Save vcpkg binary cache
+        # Saved right after install so the cache survives a later build or test failure.
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.VCPKG_BINARY_CACHE_DIR }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+
+      - name: Show build toolchain
+        run: |
+          cmake --version
+          ninja --version
       - name: Configure CMake
-        if: runner.os != 'Windows'
         run: >-
           cmake --preset dev
           "-DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/build/vcpkg/scripts/buildsystems/vcpkg.cmake"
           -DVCPKG_MANIFEST_MODE=OFF
           "-DVCPKG_TARGET_TRIPLET=${{ env.VCPKG_TARGET_TRIPLET }}"
-      - name: Configure CMake (Visual Studio)
-        if: runner.os == 'Windows'
-        run: >-
-          cmake --preset dev -G "Visual Studio 17 2022"
-          "-DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/build/vcpkg/scripts/buildsystems/vcpkg.cmake"
-          -DVCPKG_MANIFEST_MODE=OFF
-          "-DVCPKG_TARGET_TRIPLET=${{ env.VCPKG_TARGET_TRIPLET }}"
       - name: Build CMake targets
-        run: cmake --build --preset dev --config Debug
+        run: cmake --build --preset dev
       - name: Run Qt tests
-        run: ctest --preset dev -C Debug --output-on-failure
-
-  secrets:
-    name: Secret scan
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
+        run: ctest --preset dev --output-on-failure
+      - name: Upload CTest logs
+        if: failure()
+        uses: actions/upload-artifact@v7
         with:
-          fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+          name: ctest-logs-${{ matrix.os }}
+          path: build/dev/Testing/Temporary/
+          if-no-files-found: ignore
 
   codeql:
     name: CodeQL
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Check for C/C++ source
-        id: source-check
-        shell: bash
-        run: |
-          if find prismatic-launcher/ui -type f \
-            \( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' \) \
-            -print -quit 2>/dev/null | grep -q .; then
-            echo "has_source=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_source=false" >> "$GITHUB_OUTPUT"
-            echo "No C/C++ source found; skipping CodeQL."
-          fi
-      - uses: github/codeql-action/init@v3
-        if: steps.source-check.outputs.has_source == 'true'
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
         with:
           languages: c-cpp
           build-mode: none
-      - uses: github/codeql-action/analyze@v3
-        if: steps.source-check.outputs.has_source == 'true'
+          queries: security-and-quality
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:c-cpp
