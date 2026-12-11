@@ -13,6 +13,7 @@
 #include <QLockFile>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -22,6 +23,8 @@
 #include "InstanceWindow.h"
 #include "LauncherConfig.h"
 #include "LauncherWindow.h"
+#include "LogWindow.h"
+#include "ModInstaller.h"
 
 namespace {
 /// @brief Creates a named library instance through the add dialog using its real controls.
@@ -380,7 +383,7 @@ class InstancePersistenceTests : public QObject {
         QTest::newRow("vanilla") << false;
     }
 
-    /// @brief Modded receives its spaced Mods path as one argument while vanilla receives none.
+    /// @brief Launches use the selected instance's paths, lock, and console history.
     void launchUsesOnlySelectedInstancesMods() {
         QFETCH(bool, modded);
         QTemporaryDir temporary;
@@ -394,7 +397,11 @@ class InstancePersistenceTests : public QObject {
         QVERIFY(SmapiTestFixtures::createSmapiFixture(executableDirectory, {4, 5, 2}, {4, 5, 2}));
         const QByteArray script =
             "#!/bin/sh\nprintf '%s\\n' \"$#\" > launch-args.txt\n"
-            "for argument in \"$@\"; do printf '%s\\n' \"$argument\" >> launch-args.txt; done\n";
+            "for argument in \"$@\"; do printf '%s\\n' \"$argument\" >> launch-args.txt; done\n"
+            "for iteration in 1 2 3 4 5; do\n"
+            "  if test -f finish-launch; then break; fi\n"
+            "  sleep 1\n"
+            "done\n";
         const auto executable =
             executableDirectory + (modded ? "/StardewModdingAPI" : "/StardewValley");
         writeFile(executable, script);
@@ -403,9 +410,12 @@ class InstancePersistenceTests : public QObject {
         LauncherConfig config(temporary.filePath("launcher.ini"));
         QVERIFY(config.saveGameDirectory(game));
         LauncherWindow window(config.filePath());
+        window.show();
         createInstance(&window, "My Spaced Farm", modded);
         auto* detail = window.findChild<InstanceWindow*>();
         QVERIFY(detail);
+        auto* table = detail->findChild<QTableWidget*>("logs");
+        QVERIFY(table);
         detail->findChild<QPushButton*>("playDetailInstance")->click();
         const auto argumentFile = game + "/launch-args.txt";
         const auto expected =
@@ -414,6 +424,74 @@ class InstancePersistenceTests : public QObject {
                       temporary.filePath("launcher.instances/My Spaced Farm/Mods").toUtf8() + "\n"
                 : QByteArray("0\n");
         QTRY_COMPARE_WITH_TIMEOUT(readFile(argumentFile), expected, 5000);
+        const auto selectedMods = temporary.filePath("launcher.instances/My Spaced Farm/Mods");
+        const auto otherMods = temporary.filePath("launcher.instances/Stardew Valley/Mods");
+        QString error;
+        auto selectedLock = ModInstaller::lockInstance(selectedMods, &error);
+        QCOMPARE(static_cast<bool>(selectedLock), !modded);
+        const auto otherLock = ModInstaller::lockInstance(otherMods, &error);
+        QVERIFY2(otherLock, qPrintable(error));
+        selectedLock.reset();
+        if (modded) {
+            detail->close();
+            window.close();
+            QVERIFY(!ModInstaller::lockInstance(selectedMods, &error));
+        }
+        writeFile(game + "/finish-launch", {});
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !table->findItems("Game exited with code 0.", Qt::MatchExactly).isEmpty(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(ModInstaller::lockInstance(selectedMods, &error), 5000);
+
+        if (modded) {
+            auto* console = detail->findChild<LogWindow*>();
+            QVERIFY(console);
+            console->appendMessage("First instance warning", LogWindow::Severity::Warn);
+            QCOMPARE(table->findItems("First instance warning", Qt::MatchExactly).size(), 1);
+            createInstance(&window, "Second Console Farm", true);
+            QVERIFY(console->isHidden());
+            detail->findChild<QPushButton*>("playDetailInstance")->click();
+            QVERIFY(!console->isHidden());
+            QVERIFY(table->findItems("First instance warning", Qt::MatchExactly).isEmpty());
+            const auto secondMods =
+                temporary.filePath("launcher.instances/Second Console Farm/Mods");
+            QTRY_VERIFY_WITH_TIMEOUT(ModInstaller::lockInstance(secondMods, &error), 5000);
+        }
+    }
+
+    /// @brief An executable that fails to start releases the modded instance's mutation lock.
+    void failedSmapiStartReleasesInstanceLock() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto game = temporary.filePath("Game");
+#ifdef Q_OS_MACOS
+        const auto executableDirectory = game + "/Contents/MacOS";
+#else
+        const auto executableDirectory = game;
+#endif
+        QVERIFY(SmapiTestFixtures::createSmapiFixture(executableDirectory, {4, 5, 2}, {4, 5, 2}));
+        const auto executable = executableDirectory + "/StardewModdingAPI";
+        const auto missingInterpreter = temporary.filePath("missing-interpreter").toUtf8();
+        writeFile(executable, "#!" + missingInterpreter + "\n");
+        QVERIFY(QFile::setPermissions(
+            executable, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+
+        LauncherConfig config(temporary.filePath("launcher.ini"));
+        QVERIFY(config.saveGameDirectory(game));
+        LauncherWindow window(config.filePath());
+        createInstance(&window, "Failed Launch Farm", true);
+        auto* detail = window.findChild<InstanceWindow*>();
+        QVERIFY(detail);
+        auto* play = detail->findChild<QPushButton*>("playDetailInstance");
+        auto* logs = detail->findChild<QTableWidget*>("logs");
+        QVERIFY(play);
+        QVERIFY(logs);
+        play->click();
+
+        // Wait for QProcess's error rather than testing whether the launch acquired the lock.
+        QTRY_VERIFY(!logs->findItems("Game process:", Qt::MatchStartsWith).isEmpty());
+        const auto mods = temporary.filePath("launcher.instances/Failed Launch Farm/Mods");
+        QString error;
+        QVERIFY2(ModInstaller::lockInstance(mods, &error), qPrintable(error));
     }
 #endif
 };

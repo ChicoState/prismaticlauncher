@@ -4,9 +4,11 @@
 #include <archive_entry.h>
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QLockFile>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTemporaryDir>
@@ -14,6 +16,8 @@
 #include <array>
 #include <memory>
 #include <nlohmann/json.hpp>
+
+#include "ModDependencies.h"
 
 namespace {
 constexpr qint64 maxFileBytes = 512LL * 1024 * 1024;
@@ -53,6 +57,9 @@ void validateGame(const QString& directory) {
         fail("This folder does not contain Stardew Valley. Choose the game directory in Settings.");
 }
 
+/// @brief Detects filesystem aliases that must not be traversed as instance data.
+bool linked(const QFileInfo& info) { return info.isSymLink() || info.isJunction(); }
+
 /// @brief Resolves a mods destination and rejects links, special files, or missing instance
 /// parents.
 QString destinationDirectory(const QString& gameDirectory, const QString& explicitDirectory) {
@@ -60,13 +67,13 @@ QString destinationDirectory(const QString& gameDirectory, const QString& explic
                                                        : QDir::cleanPath(explicitDirectory);
     if (!QDir::isAbsolutePath(directory)) fail("The Mods destination must be an absolute path.");
     const QFileInfo mods(directory);
-    if (mods.isSymLink() || (mods.exists() && !mods.isDir()))
+    if (linked(mods) || (mods.exists() && !mods.isDir()))
         fail("The Mods destination must be a regular directory, not a link or file.");
     if (!explicitDirectory.isEmpty()) {
         QDir ancestor = mods.absoluteDir();
         if (!ancestor.exists()) fail("The instance directory no longer exists.");
         do {
-            if (QFileInfo(ancestor.absolutePath()).isSymLink())
+            if (linked(QFileInfo(ancestor.absolutePath())))
                 fail("The instance destination cannot contain linked directories.");
         } while (ancestor.cdUp());
     }
@@ -76,6 +83,11 @@ QString destinationDirectory(const QString& gameDirectory, const QString& explic
 struct Budget {
     int entries = 0;
     qint64 bytes = 0;
+    /// @brief Rejects a folder beyond the supported traversal depth without consuming an entry.
+    static void checkDepth(int depth) {
+        if (depth > maxDepth) fail("The selection exceeds the 64-level folder limit.");
+    }
+
     void entry(int depth) {
         if (++entries > maxEntries || depth > maxDepth)
             fail("The selection exceeds the 100,000-entry or 64-level folder limit.");
@@ -86,6 +98,32 @@ struct Budget {
             fail("The selection exceeds the 512 MiB file or 2 GiB total size limit.");
     }
 };
+
+/// @brief Finds the one case-insensitive manifest in a folder and optionally returns its entries.
+/// Counts all entries, including hidden and special files, before trusting the result.
+QString findManifest(const QString& directory, Budget& budget, int depth,
+                     QFileInfoList* entries = nullptr) {
+    Budget::checkDepth(depth);
+    const QFileInfo folder(directory);
+    if (linked(folder)) fail("A mod folder cannot be a link: " + directory);
+    if (!folder.exists()) return {};
+    if (!folder.isDir() || !folder.isReadable()) fail("Cannot read mod folder: " + directory);
+
+    QString manifestPath;
+    QDirIterator listing(directory,
+                         QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+    while (listing.hasNext()) {
+        budget.entry(depth);
+        const auto entry = listing.nextFileInfo();
+        if (entries) entries->append(entry);
+        if (entry.fileName().compare(QStringLiteral("manifest.json"), Qt::CaseInsensitive) != 0)
+            continue;
+        if (!manifestPath.isEmpty())
+            fail("Ambiguous manifest filenames; keep only one manifest.json in: " + directory);
+        manifestPath = entry.filePath();
+    }
+    return manifestPath;
+}
 
 bool isArchive(const QFileInfo& info) {
     return info.isFile() && QStringList{"zip", "7z", "rar"}.contains(info.suffix().toLower());
@@ -270,10 +308,11 @@ QByteArray normalizeManifest(QByteArray data) {
     return data;
 }
 
-InstalledMod readMod(const QString& directory, bool checkPayload) {
-    const auto manifest = QDir(directory).filePath("manifest.json");
+/// @brief Reads a mod's identity and dependency metadata, optionally validating its payload.
+InstalledMod readMod(const QString& directory, const QString& manifest, bool checkPayload) {
     QFile file(manifest);
-    if (QFileInfo(manifest).isSymLink() || !file.open(QIODevice::ReadOnly) ||
+    const QFileInfo manifestInfo(manifest);
+    if (linked(manifestInfo) || !manifestInfo.isFile() || !file.open(QIODevice::ReadOnly) ||
         file.size() > 1024LL * 1024)
         fail("Cannot read manifest (maximum 1 MiB): " + manifest);
     const auto data = normalizeManifest(file.read(1024LL * 1024 + 1));
@@ -284,16 +323,35 @@ InstalledMod readMod(const QString& directory, bool checkPayload) {
     };
     const auto json = nlohmann::json::parse(data.cbegin(), data.cend(), limitNesting, false);
     if (!json.is_object()) fail("Invalid JSON in manifest: " + manifest);
-    InstalledMod mod{field(json, "Name"), field(json, "Version"), field(json, "UniqueID"),
-                     directory};
+    InstalledMod mod{field(json, "Name"),
+                     field(json, "Version"),
+                     field(json, "UniqueID"),
+                     directory,
+                     true,
+                     {},
+                     false};
     if (mod.name.isEmpty() || mod.version.isEmpty() || mod.uniqueId.isEmpty() ||
         field(json, "Author").isEmpty() || field(json, "Description").isEmpty())
         fail("Manifest needs Name, Author, Version, Description and UniqueID: " + manifest);
+    const auto* pack = property(json, "ContentPackFor");
+    mod.contentPack = pack && pack->is_object() && !field(*pack, "UniqueID").isEmpty();
+    if (mod.contentPack)
+        mod.dependencies.append({field(*pack, "UniqueID"), field(*pack, "MinimumVersion"), true});
+    if (const auto* dependencies = property(json, "Dependencies");
+        dependencies && dependencies->is_array()) {
+        for (const auto& dependency : *dependencies) {
+            if (!dependency.is_object()) continue;
+            const auto id = field(dependency, "UniqueID");
+            const auto* required = property(dependency, "IsRequired");
+            if (!id.isEmpty())
+                mod.dependencies.append(
+                    {id, field(dependency, "MinimumVersion"),
+                     !required || !required->is_boolean() || required->get<bool>()});
+        }
+    }
     if (checkPayload) {
         const auto dll = field(json, "EntryDll");
-        const auto* pack = property(json, "ContentPackFor");
-        const bool isPack = pack && pack->is_object() && !field(*pack, "UniqueID").isEmpty();
-        if ((!dll.isEmpty()) == isPack)
+        if ((!dll.isEmpty()) == mod.contentPack)
             fail("Manifest must specify EntryDll or ContentPackFor: " + manifest);
         if (!dll.isEmpty() &&
             (!safeName(dll) || !QFileInfo(QDir(directory).filePath(dll)).isFile()))
@@ -302,22 +360,28 @@ InstalledMod readMod(const QString& directory, bool checkPayload) {
     return mod;
 }
 
+/// @brief Scans wrappers up to mod roots, optionally collecting errors for installed entries.
 void discover(const QString& directory, QList<InstalledMod>& mods, Budget& budget,
-              bool checkPayload, int depth = 0) {
-    budget.entry(depth);
-    const QFileInfo info(directory);
-    if (info.isSymLink()) fail("A mod folder cannot be a link: " + directory);
-    if (!info.isReadable()) fail("Cannot read mod folder: " + directory);
-    if (QFileInfo::exists(QDir(directory).filePath("manifest.json"))) {
-        mods.append(readMod(directory, checkPayload));
+              bool checkPayload, int depth = 0, QStringList* inventoryWarnings = nullptr) {
+    QFileInfoList entries;
+    const auto manifest = findManifest(directory, budget, depth, &entries);
+    if (!manifest.isEmpty()) {
+        if (inventoryWarnings && depth == 0)
+            fail("Move the root manifest into a separate mod folder: " + directory);
+        mods.append(readMod(directory, manifest, checkPayload));
         return;
     }
-    const auto children = QDir(directory).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot |
-                                                        QDir::Hidden | QDir::System);
-    for (const auto& child : children) {
+    for (const auto& child : entries) {
         // SMAPI ignores dot-prefixed folders; never scan an install in progress.
         if (child.fileName().startsWith('.')) continue;
-        discover(child.filePath(), mods, budget, checkPayload, depth + 1);
+        const bool brokenLink = child.isSymLink() && !child.exists();
+        if (!child.isDir() && !child.isJunction() && !brokenLink) continue;
+        try {
+            discover(child.filePath(), mods, budget, checkPayload, depth + 1, inventoryWarnings);
+        } catch (const QString& error) {
+            if (!inventoryWarnings || budget.entries > maxEntries) throw;
+            inventoryWarnings->append(error);
+        }
     }
 }
 
@@ -327,13 +391,16 @@ bool overlaps(const QString& first, const QString& second) {
     return a == b || a.startsWith(b + '/') || b.startsWith(a + '/');
 }
 
+/// @brief Resolves a selected directory or loose payload file to its canonical source folder.
 QString sourceRoot(const QString& source) {
     QFileInfo info(source);
     if (!info.exists() || info.isSymLink()) fail("Source is missing or is a link: " + source);
     if (info.isDir()) return info.canonicalFilePath();
     QDir parent = info.absoluteDir();
+    Budget budget;
     for (int depth = 0; depth <= maxDepth; ++depth) {
-        if (QFileInfo(parent.filePath("manifest.json")).isFile()) return parent.canonicalPath();
+        const auto manifest = findManifest(parent.absolutePath(), budget, depth);
+        if (!manifest.isEmpty()) return parent.canonicalPath();
         if (!parent.cdUp()) break;
     }
     fail("No manifest.json found for " + info.fileName() +
@@ -346,33 +413,171 @@ QString ModInstaller::modsDirectory(const QString& gameDirectory) {
     return QDir(gameRoot(gameDirectory)).filePath("Mods");
 }
 
+/// @brief Returns the sibling root where entire disabled mod folders are retained.
+static QString disabledDirectory(const QString& mods) {
+    return QFileInfo(mods).absoluteDir().filePath("DisabledMods");
+}
+
+/// @brief Scans one root and marks its entries according to whether SMAPI can discover them.
+static void appendInstalled(const QString& root, bool enabled, ModInstallResult& result) {
+    const QFileInfo info(root);
+    if (linked(info) || (info.exists() && !info.isDir()))
+        fail("Expected a regular mod directory: " + root);
+    if (!info.exists()) return;
+    Budget budget;
+    const qsizetype first = result.mods.size();
+    discover(root, result.mods, budget, false, 0, &result.warnings);
+    for (qsizetype i = first; i < result.mods.size(); ++i) result.mods[i].enabled = enabled;
+}
+
+std::unique_ptr<QLockFile> ModInstaller::lockInstance(const QString& modsDirectory,
+                                                      QString* error) {
+    try {
+        if (modsDirectory.isEmpty() || QFileInfo(modsDirectory).fileName() != "Mods")
+            fail("Select a valid instance Mods directory.");
+        const auto mods = destinationDirectory({}, modsDirectory);
+        const auto instancePath = QFileInfo(mods).absoluteDir().canonicalPath();
+        if (instancePath.isEmpty()) fail("The instance directory no longer exists.");
+        const QDir instance(instancePath);
+        const auto path = instance.filePath(".prismatic-mods.lock");
+        const QFileInfo lockInfo(path);
+        if (linked(lockInfo) || (lockInfo.exists() && !lockInfo.isFile()))
+            fail("The instance lock is not an ordinary file.");
+        auto lock = std::make_unique<QLockFile>(path);
+        // A modded session can hold this lock for hours.
+        lock->setStaleLockTime(0);
+        if (!lock->tryLock(0))
+            fail("This instance is busy or cannot be locked. Close its game or try again.");
+        return lock;
+    } catch (const QString& message) {
+        if (error) *error = message;
+        return {};
+    }
+}
+
 ModInstallResult ModInstaller::installed(const QString& gameDirectory,
                                          const QString& explicitModsDirectory) {
+    ModInstallResult result;
     try {
-        validateGame(gameDirectory);
-        ModInstallResult result;
+        if (explicitModsDirectory.isEmpty()) validateGame(gameDirectory);
         const auto directory = destinationDirectory(gameDirectory, explicitModsDirectory);
-        if (QFileInfo::exists(directory)) {
-            Budget budget;
-            discover(directory, result.mods, budget, false);
-        }
+        appendInstalled(directory, true, result);
+        if (QFileInfo(directory).fileName() == "Mods" && !explicitModsDirectory.isEmpty())
+            appendInstalled(disabledDirectory(directory), false, result);
         std::sort(result.mods.begin(), result.mods.end(), [](const auto& a, const auto& b) {
             return a.name.localeAwareCompare(b.name) < 0;
         });
-        return result;
     } catch (const QString& error) {
-        return {{}, error};
+        result.error = error;
+    }
+    return result;
+}
+
+/// @brief Checks each destination component before creating wrappers or moving a mod.
+static void prepareModDestination(const QString& root, const QString& relative) {
+    const QFileInfo rootInfo(root);
+    if (linked(rootInfo) || (rootInfo.exists() && !rootInfo.isDir()))
+        fail("The mod destination root is not an ordinary directory: " + root);
+    QString parent = root;
+    const auto parts = relative.split('/');
+    Budget budget;
+    for (qsizetype index = 0; index < parts.size(); ++index) {
+        const auto& part = parts[index];
+        if (!safeName(part) || part.startsWith('.')) fail("Unsafe mod folder name: " + part);
+        QFileInfoList entries;
+        const auto manifest = findManifest(parent, budget, static_cast<int>(index), &entries);
+        if (!manifest.isEmpty()) fail("The destination wrapper is now a mod folder: " + parent);
+        for (const auto& entry : entries) {
+            const auto name = entry.fileName();
+            if (key(name) == key(part) && (name != part || index == parts.size() - 1))
+                fail("The mod destination already exists: " + entry.filePath());
+        }
+        parent = QDir(parent).filePath(part);
+        const QFileInfo info(parent);
+        if (linked(info) || (info.exists() && !info.isDir()))
+            fail("The mod destination contains a link or file: " + parent);
+    }
+    if (!QDir().mkpath(QFileInfo(parent).absolutePath()))
+        fail("Could not create mod destination wrappers: " + parent);
+}
+
+/// @brief Checks whether the enablement warning still reflects the current enabled dependents.
+static void verifyConfirmedDependents(const QList<InstalledMod>& inventory, const InstalledMod& mod,
+                                      const QStringList& confirmedDependents) {
+    QSet<QString> confirmedIds;
+    for (const auto& id : confirmedDependents) confirmedIds.insert(key(id));
+
+    QSet<QString> currentIds;
+    for (const auto& dependent : ModDependencies::enabledDependents(inventory, mod)) {
+        currentIds.insert(key(dependent.uniqueId));
+    }
+    if (currentIds != confirmedIds)
+        fail("Enabled dependents changed. Refresh the mod list and try disabling this mod again.");
+}
+
+ModInstallResult ModInstaller::setEnabled(const QString& gameDirectory,
+                                          const QString& explicitModsDirectory,
+                                          const InstalledMod& mod, bool enabled,
+                                          const QStringList* confirmedDependents) {
+    try {
+        QString error;
+        const auto lock = lockInstance(explicitModsDirectory, &error);
+        if (!lock) fail(error);
+        const auto active = destinationDirectory({}, explicitModsDirectory);
+        const auto disabled = disabledDirectory(active);
+        const auto inventory = installed(gameDirectory, explicitModsDirectory);
+        if (!inventory.succeeded()) fail(inventory.error);
+        // An omitted mod could have the selected ID or be an unreported dependent.
+        if (!inventory.warnings.isEmpty())
+            fail(
+                "Cannot verify mod IDs or dependents. Resolve these inventory warnings and refresh "
+                "the list:\n" +
+                inventory.warnings.join('\n'));
+        const auto matchesId = [&mod](const InstalledMod& current) {
+            return current.uniqueId.compare(mod.uniqueId, Qt::CaseInsensitive) == 0;
+        };
+        const auto current = std::find_if(inventory.mods.begin(), inventory.mods.end(), matchesId);
+        if (current == inventory.mods.end())
+            fail("This mod is no longer installed. Refresh the list.");
+        if (std::count_if(inventory.mods.begin(), inventory.mods.end(), matchesId) != 1)
+            fail("More than one mod has this ID. Resolve the duplicate before toggling it.");
+        const auto selectedRoot = mod.enabled ? active : disabled;
+        const auto relative = QDir(selectedRoot).relativeFilePath(mod.directory);
+        const auto source = QDir(current->enabled ? active : disabled).filePath(relative);
+        if (source != current->directory) fail("This mod's path changed. Refresh the list.");
+        if (enabled == current->enabled) return {{*current}, {}, {}};
+        if (!enabled && confirmedDependents)
+            verifyConfirmedDependents(inventory.mods, *current, *confirmedDependents);
+
+        const auto destinationRoot = enabled ? active : disabled;
+        prepareModDestination(destinationRoot, relative);
+        const auto destination = QDir(destinationRoot).filePath(relative);
+        if (!QDir().rename(source, destination)) fail("Could not move the mod to: " + destination);
+        auto updated = *current;
+        updated.directory = destination;
+        updated.enabled = enabled;
+        return {{updated}, {}, {}};
+    } catch (const QString& error) {
+        return {{}, error, {}};
     }
 }
 
 ModInstallResult ModInstaller::install(const QStringList& sources, const QString& gameDirectory,
                                        const QString& explicitModsDirectory) {
     QStringList published;
+    std::unique_ptr<QLockFile> lock;
     try {
         validateGame(gameDirectory);
         if (sources.isEmpty()) fail("Select at least one mod folder or file.");
+        if (!explicitModsDirectory.isEmpty() &&
+            QFileInfo(explicitModsDirectory).fileName() == "Mods") {
+            QString error;
+            lock = lockInstance(explicitModsDirectory, &error);
+            if (!lock) fail(error);
+        }
         const auto existing = installed(gameDirectory, explicitModsDirectory);
         if (!existing.succeeded()) fail(existing.error);
+        if (!existing.warnings.isEmpty()) fail(existing.warnings.join("\n"));
         const auto game = QFileInfo(gameRoot(gameDirectory)).canonicalFilePath();
         const auto destination = destinationDirectory(gameDirectory, explicitModsDirectory);
         const auto installRoot = QFileInfo(destination).absolutePath();
@@ -419,7 +624,14 @@ ModInstallResult ModInstaller::install(const QStringList& sources, const QString
             }
         }
         QSet<QString> ids, names;
-        for (const auto& mod : existing.mods) ids.insert(key(mod.uniqueId));
+        for (const auto& mod : existing.mods) {
+            ids.insert(key(mod.uniqueId));
+            if (!mod.enabled) {
+                const auto relative =
+                    QDir(disabledDirectory(destination)).relativeFilePath(mod.directory);
+                names.insert(key(relative.section('/', 0, 0)));
+            }
+        }
         for (const auto& entry :
              QDir(destination)
                  .entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
@@ -453,6 +665,6 @@ ModInstallResult ModInstaller::install(const QStringList& sources, const QString
             if (!QDir(directory).removeRecursively())
                 message += "\nCould not roll back new folder; remove it manually: " + directory;
         }
-        return {{}, message};
+        return {{}, message, {}};
     }
 }
