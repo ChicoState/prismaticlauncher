@@ -188,7 +188,15 @@ void InstanceWindow::launchGame() {
 #else
     const auto binary = modded ? "StardewModdingAPI" : "StardewValley";
 #endif
-    const auto executable = directory + "/" + binary;
+    auto executable = directory + "/" + binary;
+#ifdef Q_OS_UNIX
+    if (!modded) {
+        // SMAPI replaces the Unix launcher and preserves the vanilla script with this suffix.
+        const auto originalExecutable = executable + "-original";
+        const QFileInfo original(originalExecutable);
+        if (original.exists() || original.isSymLink()) executable = originalExecutable;
+    }
+#endif
     if (!QFileInfo(executable).isFile() || !QFileInfo(executable).isExecutable()) {
         const auto message = "Executable not found or not runnable:\n" + executable;
         logWindow_->appendMessage(message, LogWindow::Severity::Error);
