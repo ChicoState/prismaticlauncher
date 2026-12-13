@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLockFile>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTableWidget>
@@ -376,16 +377,24 @@ class InstancePersistenceTests : public QObject {
         QCOMPARE(warnings.size(), 2);
     }
 
-    /// @brief Defines modded and vanilla launches for exact argument capture.
+    /// @brief Covers both Play controls with clean and SMAPI-replaced vanilla launch scripts.
     void launchUsesOnlySelectedInstancesMods_data() {
         QTest::addColumn<bool>("modded");
-        QTest::newRow("modded") << true;
-        QTest::newRow("vanilla") << false;
+        QTest::addColumn<bool>("originalPresent");
+        QTest::addColumn<bool>("libraryPlay");
+        QTest::newRow("modded-detail") << true << true << false;
+        QTest::newRow("modded-library") << true << true << true;
+        QTest::newRow("vanilla-clean-detail") << false << false << false;
+        QTest::newRow("vanilla-clean-library") << false << false << true;
+        QTest::newRow("vanilla-smapi-installed-detail") << false << true << false;
+        QTest::newRow("vanilla-smapi-installed-library") << false << true << true;
     }
 
-    /// @brief Launches use the selected instance's paths, lock, and console history.
+    /// @brief Both Play controls honor mode changes, instance paths, locks, and console history.
     void launchUsesOnlySelectedInstancesMods() {
         QFETCH(bool, modded);
+        QFETCH(bool, originalPresent);
+        QFETCH(bool, libraryPlay);
         QTemporaryDir temporary;
         QVERIFY(temporary.isValid());
         const auto game = temporary.filePath("Game installation");
@@ -395,37 +404,58 @@ class InstancePersistenceTests : public QObject {
         const auto executableDirectory = game;
 #endif
         QVERIFY(SmapiTestFixtures::createSmapiFixture(executableDirectory, {4, 5, 2}, {4, 5, 2}));
-        const QByteArray script =
-            "#!/bin/sh\nprintf '%s\\n' \"$#\" > launch-args.txt\n"
-            "for argument in \"$@\"; do printf '%s\\n' \"$argument\" >> launch-args.txt; done\n"
+        const QByteArray captureArguments =
+            "printf '%s\\n' \"$#\" >> launch-args.txt\n"
+            "for argument in \"$@\"; do printf '%s\\n' \"$argument\" >> launch-args.txt; done\n";
+        const QByteArray waitForFinish =
             "for iteration in 1 2 3 4 5; do\n"
             "  if test -f finish-launch; then break; fi\n"
             "  sleep 1\n"
             "done\n";
-        const auto executable =
-            executableDirectory + (modded ? "/StardewModdingAPI" : "/StardewValley");
-        writeFile(executable, script);
-        QVERIFY(QFile::setPermissions(
-            executable, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        const QStringList binaries =
+            originalPresent
+                ? QStringList{"StardewValley", "StardewModdingAPI", "StardewValley-original"}
+                : QStringList{"StardewValley", "StardewModdingAPI"};
+        for (const auto& binary : binaries) {
+            const bool smapi = binary == "StardewModdingAPI";
+            const bool replacedWrapper = originalPresent && binary == "StardewValley";
+            QByteArray identity = "vanilla";
+            if (smapi) identity = "smapi";
+            if (replacedWrapper) identity = "smapi-wrapper";
+            const auto executable = executableDirectory + "/" + binary;
+            writeFile(executable, "#!/bin/sh\nprintf '%s\\n' '" + identity +
+                                      "' > launch-args.txt\n" + captureArguments + waitForFinish);
+            QVERIFY(QFile::setPermissions(executable, QFileDevice::ReadOwner |
+                                                          QFileDevice::WriteOwner |
+                                                          QFileDevice::ExeOwner));
+        }
         LauncherConfig config(temporary.filePath("launcher.ini"));
         QVERIFY(config.saveGameDirectory(game));
         LauncherWindow window(config.filePath());
         window.show();
-        createInstance(&window, "My Spaced Farm", modded);
+        createInstance(&window, "My Spaced Farm", !modded);
         auto* detail = window.findChild<InstanceWindow*>();
         QVERIFY(detail);
         auto* table = detail->findChild<QTableWidget*>("logs");
         QVERIFY(table);
-        detail->findChild<QPushButton*>("playDetailInstance")->click();
+        detail->findChild<QComboBox*>("launchMode")->setCurrentIndex(modded ? 1 : 0);
+        if (libraryPlay) {
+            window.findChild<QPushButton*>("playInstance")->click();
+        } else {
+            detail->findChild<QPushButton*>("playDetailInstance")->click();
+        }
         const auto argumentFile = game + "/launch-args.txt";
-        const auto expected =
-            modded
-                ? QByteArray("3\n--developer-mode\n--mods-path\n") +
-                      temporary.filePath("launcher.instances/My Spaced Farm/Mods").toUtf8() + "\n"
-                : QByteArray("0\n");
+        const auto modsDirectory =
+            QFileInfo(temporary.filePath("launcher.instances/My Spaced Farm/Mods"))
+                .canonicalFilePath();
+        const auto expected = modded ? QByteArray("smapi\n3\n--developer-mode\n--mods-path\n") +
+                                           modsDirectory.toUtf8() + "\n"
+                                     : QByteArray("vanilla\n0\n");
         QTRY_COMPARE_WITH_TIMEOUT(readFile(argumentFile), expected, 5000);
-        const auto selectedMods = temporary.filePath("launcher.instances/My Spaced Farm/Mods");
-        const auto otherMods = temporary.filePath("launcher.instances/Stardew Valley/Mods");
+        const auto selectedMods = modsDirectory;
+        const auto otherMods =
+            QFileInfo(temporary.filePath("launcher.instances/Stardew Valley/Mods"))
+                .canonicalFilePath();
         QString error;
         auto selectedLock = ModInstaller::lockInstance(selectedMods, &error);
         QCOMPARE(static_cast<bool>(selectedLock), !modded);
@@ -453,7 +483,8 @@ class InstancePersistenceTests : public QObject {
             QVERIFY(!console->isHidden());
             QVERIFY(table->findItems("First instance warning", Qt::MatchExactly).isEmpty());
             const auto secondMods =
-                temporary.filePath("launcher.instances/Second Console Farm/Mods");
+                QFileInfo(temporary.filePath("launcher.instances/Second Console Farm/Mods"))
+                    .canonicalFilePath();
             QTRY_VERIFY_WITH_TIMEOUT(ModInstaller::lockInstance(secondMods, &error), 5000);
         }
     }
@@ -489,9 +520,48 @@ class InstancePersistenceTests : public QObject {
 
         // Wait for QProcess's error rather than testing whether the launch acquired the lock.
         QTRY_VERIFY(!logs->findItems("Game process:", Qt::MatchStartsWith).isEmpty());
-        const auto mods = temporary.filePath("launcher.instances/Failed Launch Farm/Mods");
+        const auto mods =
+            QFileInfo(temporary.filePath("launcher.instances/Failed Launch Farm/Mods"))
+                .canonicalFilePath();
         QString error;
         QVERIFY2(ModInstaller::lockInstance(mods, &error), qPrintable(error));
+    }
+
+    /// @brief An unrunnable preserved vanilla script reports failure without starting SMAPI's
+    /// wrapper.
+    void unrunnableOriginalDoesNotFallBackToSmapiWrapper() {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const auto game = temporary.filePath("Game installation");
+#ifdef Q_OS_MACOS
+        const auto executableDirectory = game + "/Contents/MacOS";
+#else
+        const auto executableDirectory = game;
+#endif
+        QVERIFY(QDir().mkpath(executableDirectory));
+        const auto wrapper = executableDirectory + "/StardewValley";
+        writeFile(wrapper, "#!/bin/sh\ntouch wrapper-started.txt\n");
+        QVERIFY(QFile::setPermissions(
+            wrapper, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        const auto original = executableDirectory + "/StardewValley-original";
+        writeFile(original, "#!/bin/sh\nexit 0\n");
+        QVERIFY(QFile::setPermissions(original, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        LauncherConfig config(temporary.filePath("launcher.ini"));
+        QVERIFY(config.saveGameDirectory(game));
+        InstanceWindow window("Vanilla farm", false, &config);
+        QString warning;
+        QTimer dismissWarning;
+        connect(&dismissWarning, &QTimer::timeout, &window, [&warning] {
+            auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            warning = dialog->text();
+            dialog->accept();
+        });
+        dismissWarning.start(0);
+        window.findChild<QPushButton*>("playDetailInstance")->click();
+        dismissWarning.stop();
+        QVERIFY2(warning.contains(original), qPrintable(warning));
+        QVERIFY(!QFileInfo::exists(game + "/wrapper-started.txt"));
     }
 #endif
 };
