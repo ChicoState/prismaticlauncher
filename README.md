@@ -15,7 +15,7 @@
 </p>
 
 > [!NOTE]
-> Release packaging is still in development. [Build from source](#build-from-source) to try the launcher.
+> Portable archives are still in development. On Linux, you can [build and install a Flatpak preview](packaging/flatpak/README.md).
 
 ## Features
 
@@ -219,6 +219,8 @@ The native jobs cache two directories with `actions/cache`. The Qt cache key com
 [Secret scan](.github/workflows/secret-scan.yml) runs Gitleaks on every pull request and push to `main`, including docs-only changes.
 
 ### Release packaging
+
+Linux Flatpak previews can be built locally and uploaded to GitHub Releases. See the [Flatpak build and publishing guide](packaging/flatpak/README.md).
 
 Tags matching `v*` start the guarded [GitHub Release workflow](.github/workflows/release.yml). It intentionally fails before publishing until product-owned `packaging/` scripts exist and the protected `release` environment contains the required Apple notarization configuration. Future releases will publish portable archives: Windows ZIP, macOS ZIP, and Linux `tar.gz`, along with SHA-256 checksums.
 
