@@ -125,6 +125,7 @@ class LauncherTests : public QObject {
         QCOMPARE(console->findChild<QTableWidget*>("logs")->rowCount(), 1);
     }
 
+    /// @brief Directs users without a Nexus key to Settings and preserves paging controls.
     void browseNexusMods() {
         QTemporaryDir temp;
         LauncherWindow window(temp.filePath("launcher.ini"));
@@ -143,7 +144,8 @@ class LauncherTests : public QObject {
         auto* download = browser->findChild<QPushButton*>("modDownload");
         auto* client = page->findChild<NexusModClient*>("nexusListClient");
         QVERIFY(status && refresh && list && download && client);
-        QVERIFY(status->text().contains("NEXUS_API_KEY"));
+        QVERIFY(status->text().contains("Settings"));
+        QVERIFY(status->text().contains("API key"));
         QVERIFY(refresh->isEnabled());
         QVERIFY(!download->isEnabled());
         const auto mods = NexusModClient::parseModListResponse(
@@ -182,13 +184,91 @@ class LauncherTests : public QObject {
         QVERIFY(status->text().contains("503"));
         QVERIFY(refresh->isEnabled());
         refresh->click();
-        QVERIFY(status->text().contains("NEXUS_API_KEY"));
+        QVERIFY(status->text().contains("Settings"));
         page->findChild<QPushButton*>("backFromNexus")->click();
         QCOMPARE(pages->currentIndex(), 0);
         QCOMPARE(window.focusWidget(), browse);
         browse->click();
         QCOMPARE(pages->currentWidget(), page);
-        QVERIFY(status->text().contains("NEXUS_API_KEY"));
+        QVERIFY(status->text().contains("Settings"));
+    }
+
+    /// @brief Masks the API key, preserves it on invalid edits, and clears it on an empty save.
+    void nexusApiKeySettingsPersistsAndClears() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const auto configPath = temp.filePath("launcher.ini");
+        const QString fixtureKey = "saved-fixture-key";
+        {
+            LauncherWindow window(configPath);
+            window.show();
+            auto* openSettings = window.findChild<QPushButton*>("settings");
+            QVERIFY(openSettings);
+            openSettings->click();
+            auto* settingsWindow = window.findChild<settings*>();
+            QVERIFY(settingsWindow);
+            auto* field = settingsWindow->findChild<QLineEdit*>("nexusApiKey");
+            auto* save = settingsWindow->findChild<QPushButton*>("saveNexusApiKey");
+            QVERIFY(field && save);
+            QCOMPARE(field->echoMode(), QLineEdit::Password);
+            QVERIFY(field->text().isEmpty());
+            field->setText("  " + fixtureKey + "  ");
+            save->click();
+            QCOMPARE(field->text(), fixtureKey);
+            QVERIFY(!field->displayText().contains(fixtureKey));
+#ifdef Q_OS_UNIX
+            const auto keyPermissions = QFile::permissions(configPath + ".nexus-api.key");
+            const auto ownerAccess = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+            const auto sharedAccess = QFileDevice::ReadGroup | QFileDevice::WriteGroup |
+                                      QFileDevice::ExeGroup | QFileDevice::ReadOther |
+                                      QFileDevice::WriteOther | QFileDevice::ExeOther;
+            QCOMPARE(keyPermissions & ownerAccess, ownerAccess);
+            QVERIFY(!(keyPermissions & sharedAccess));
+#endif
+
+            field->setText("invalid fixture key");
+            save->click();
+        }
+
+        LauncherWindow reopened(configPath);
+        reopened.show();
+        auto* openSettings = reopened.findChild<QPushButton*>("settings");
+        QVERIFY(openSettings);
+        openSettings->click();
+        auto* settingsWindow = reopened.findChild<settings*>();
+        QVERIFY(settingsWindow);
+        auto* field = settingsWindow->findChild<QLineEdit*>("nexusApiKey");
+        auto* save = settingsWindow->findChild<QPushButton*>("saveNexusApiKey");
+        QVERIFY(field && save);
+        QCOMPARE(field->text(), fixtureKey);
+        QCOMPARE(field->echoMode(), QLineEdit::Password);
+        field->clear();
+        save->click();
+        settingsWindow->close();
+        openSettings->click();
+        QVERIFY(field->text().isEmpty());
+        QVERIFY(LauncherConfig(configPath).savedNexusApiKey().isEmpty());
+    }
+
+    /// @brief Reports a blocked credential write and keeps the unsaved key out of status text.
+    void nexusApiKeySettingsReportsWriteFailure() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        QFile blocker(temp.filePath("blocked"));
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        LauncherConfig config(temp.filePath("blocked/launcher.ini"));
+        settings settingsWindow(&config);
+        auto* field = settingsWindow.findChild<QLineEdit*>("nexusApiKey");
+        auto* save = settingsWindow.findChild<QPushButton*>("saveNexusApiKey");
+        auto* status = settingsWindow.findChild<QLabel*>("nexusApiKeyStatus");
+        QVERIFY(field && save && status);
+        const QString fixtureKey = "unsaved-fixture-key";
+        field->setText(fixtureKey);
+        save->click();
+        QVERIFY(status->text().contains("Could not save"));
+        QVERIFY(!status->text().contains(fixtureKey));
+        QVERIFY(config.savedNexusApiKey().isEmpty());
     }
 
     void modSelectionAndDownload() {

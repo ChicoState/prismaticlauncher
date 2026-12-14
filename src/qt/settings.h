@@ -17,10 +17,11 @@ class settings : public QWidget {
     Q_OBJECT
 
    public:
-    /// @brief Builds game-path and inline ChickPix settings using the supplied config.
+    /// @brief Builds the game, appearance, and Nexus Mods settings using the supplied config.
     explicit settings(LauncherConfig* config, QWidget* parent = nullptr,
                       GameDirectoryDetector detector = GameDirectoryDetector());
     ~settings();
+    /// @brief Reloads all saved controls and clears the Nexus save status.
     void reload();
 
    signals:
@@ -36,6 +37,8 @@ class settings : public QWidget {
     void reloadGameSettings();
     void detectGameDirectory();
     void saveGameDirectory();
+    /// @brief Saves or clears the Nexus key and reports the result without displaying the key.
+    void saveNexusApiKey();
 
     LauncherConfig* config_;
     QPointer<ChickPixDialog> chickPixDialog_;

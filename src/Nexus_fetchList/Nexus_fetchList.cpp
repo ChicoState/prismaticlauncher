@@ -165,6 +165,8 @@ NexusModClient::NexusModClient(QString apiKey, QObject* parent, QNetworkAccessMa
     qRegisterMetaType<NexusModPage>();
 }
 
+void NexusModClient::setApiKey(QString apiKey) { apiKey_ = std::move(apiKey); }
+
 QNetworkReply* NexusModClient::fetchModList()
 {
     const QUrl url(QString::fromLatin1(kApiBaseUrl) + QStringLiteral("latest_updated.json"));

@@ -105,6 +105,66 @@
       </widget>
      </item>
      <item>
+      <widget class="QGroupBox" name="nexusModsSettings">
+       <property name="title">
+        <string>Nexus Mods</string>
+       </property>
+       <layout class="QVBoxLayout" name="nexusModsSettingsLayout">
+        <item>
+         <layout class="QHBoxLayout" name="nexusApiKeyLayout">
+          <item>
+           <widget class="QLabel" name="nexusApiKeyLabel">
+            <property name="text">
+             <string>API key</string>
+            </property>
+            <property name="buddy">
+             <cstring>nexusApiKey</cstring>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QLineEdit" name="nexusApiKey">
+            <property name="accessibleName">
+             <string>Nexus Mods API key</string>
+            </property>
+            <property name="echoMode">
+             <enum>QLineEdit::Password</enum>
+            </property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="saveNexusApiKey">
+            <property name="text">
+             <string>Save API key</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+        <item>
+         <widget class="QLabel" name="nexusApiKeyHelp">
+          <property name="text">
+           <string>Stored unencrypted on this device. Save an empty field to remove the saved key.</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="nexusApiKeyStatus">
+          <property name="accessibleName">
+           <string>Nexus Mods API key save status</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </widget>
+     </item>
+     <item>
       <widget class="QGroupBox" name="chickPixContainer">
        <property name="title">
         <string>ChickPix</string>
@@ -122,6 +182,8 @@
   <tabstop>savePath</tabstop>
   <tabstop>detectDirectory</tabstop>
   <tabstop>darkModeToggle</tabstop>
+  <tabstop>nexusApiKey</tabstop>
+  <tabstop>saveNexusApiKey</tabstop>
  </tabstops>
  <resources/>
  <connections/>

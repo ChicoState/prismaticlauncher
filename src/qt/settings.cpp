@@ -34,7 +34,7 @@ settings::settings(LauncherConfig* config, QWidget* parent, GameDirectoryDetecto
     chickPixDialog_->setWindowModality(Qt::NonModal);
     ui->chickPixLayout->addWidget(chickPixDialog_);
     connect(chickPixDialog_, &ChickPixDialog::saved, this, &settings::chickPixChanged);
-    QWidget* previous = ui->darkModeToggle;
+    QWidget* previous = ui->saveNexusApiKey;
     for (const auto* name : {"chickPixImage", "chickPixEnabled", "chickPixOpacity",
                              "chickPixAddImage", "chickPixRefresh", "chickPixSave"}) {
         auto* control = chickPixDialog_->findChild<QWidget*>(name);
@@ -65,6 +65,9 @@ settings::settings(LauncherConfig* config, QWidget* parent, GameDirectoryDetecto
         emit darkModeChanged(enabled);
     });
     connect(ui->detectDirectory, &QPushButton::clicked, this, &settings::detectGameDirectory);
+    connect(ui->saveNexusApiKey, &QPushButton::clicked, this, &settings::saveNexusApiKey);
+    connect(ui->nexusApiKey, &QLineEdit::returnPressed, this, &settings::saveNexusApiKey);
+    connect(ui->nexusApiKey, &QLineEdit::textEdited, ui->nexusApiKeyStatus, &QLabel::clear);
     reload();
 }
 
@@ -73,6 +76,8 @@ settings::~settings() { delete ui; }
 void settings::reload() {
     chickPixDialog_->reload();
     reloadGameSettings();
+    ui->nexusApiKey->setText(config_->savedNexusApiKey());
+    ui->nexusApiKeyStatus->clear();
 }
 
 void settings::reloadGameSettings() {
@@ -108,4 +113,16 @@ void settings::saveGameDirectory() {
     reloadGameSettings();
     ui->pathStatus->setText("Saved game path.\n" + ui->pathStatus->text());
     emit gameDirectoryChanged(config_->gameDirectory());
+}
+
+void settings::saveNexusApiKey() {
+    if (!config_->saveNexusApiKey(ui->nexusApiKey->text())) {
+        ui->nexusApiKeyStatus->setText(
+            tr("Could not save the Nexus API key. Check the key and settings folder permissions."));
+        return;
+    }
+    const auto savedKey = ui->nexusApiKey->text().trimmed();
+    ui->nexusApiKey->setText(savedKey);
+    ui->nexusApiKeyStatus->setText(savedKey.isEmpty() ? tr("Saved Nexus API key cleared.")
+                                                      : tr("Nexus API key saved."));
 }
