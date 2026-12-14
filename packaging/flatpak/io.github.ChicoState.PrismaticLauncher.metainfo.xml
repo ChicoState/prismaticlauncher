@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ChicoState.PrismaticLauncher</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Prismatic Launcher</name>
+  <summary>Manage and launch Stardew Valley instances</summary>
+  <developer id="io.github.chicostate">
+    <name>Prismatic Launcher contributors</name>
+  </developer>
+  <description>
+    <p>Keep separate mod sets for Stardew Valley and launch each instance in vanilla or modded mode. Install local mod folders or archives, browse Nexus Mods, and check an existing SMAPI installation.</p>
+    <p>Requires a local copy of Stardew Valley. Modded play requires a separate SMAPI installation.</p>
+  </description>
+  <launchable type="desktop-id">io.github.ChicoState.PrismaticLauncher.desktop</launchable>
+  <url type="homepage">https://github.com/ChicoState/prismaticlauncher</url>
+  <url type="bugtracker">https://github.com/ChicoState/prismaticlauncher/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

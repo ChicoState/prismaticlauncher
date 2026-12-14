@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Prismatic Launcher
+Comment=Manage and launch Stardew Valley instances
+Exec=prismatic-launch
+Icon=io.github.ChicoState.PrismaticLauncher
+Terminal=false
+Categories=Game;
+StartupWMClass=prismatic-launch
