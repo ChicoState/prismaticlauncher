@@ -131,6 +131,7 @@ These are developer-workstation prerequisites that will not be supplied by the p
 
 ### B. New-release deployment
 
+- **Manual Linux preview:** Build an installable `.flatpak` bundle for GitHub Releases. The preview uses the KDE 6.10 runtime from Flathub and an Ubuntu 24.04-compatible native build. Its `flatpak-preview-*` tags are separate from the portable-archive workflow. See [Flatpak packaging](../packaging/flatpak/README.md) for the build and verification steps.
 - **Future workflow file:** `.github/workflows/release.yml`
 - **Release trigger:** A pushed, validated `v*` tag; allow `workflow_dispatch` only for maintainers selecting an existing tag.
 - **Release destination:** GitHub Releases with Windows, macOS, and Linux installer/package assets.
