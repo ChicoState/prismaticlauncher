@@ -7,6 +7,7 @@
 <p align="center">A desktop launcher for managing and playing Stardew Valley instances on Windows, macOS, and Linux.</p>
 
 <p align="center">
+  <a href="#install-on-linux">Install on Linux</a> ·
   <a href="#features">Features</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="#using-the-launcher">Using the launcher</a> ·
@@ -14,8 +15,31 @@
   <a href="LICENSE">License</a>
 </p>
 
-> [!NOTE]
-> Portable archives are still in development. On Linux, you can [build and install a Flatpak preview](packaging/flatpak/README.md).
+## Install on Linux
+
+The 0.1.0 prerelease includes a Flatpak for x86-64 Linux and a `.deb` for Ubuntu 24.04-compatible amd64 systems. [View the GitHub release](https://github.com/ChicoState/prismaticlauncher/releases/tag/flatpak-preview-0.1.0).
+
+### Flatpak
+
+Install Flatpak through your distribution's package manager if needed. Then open a terminal in the directory where you saved the bundle. [Download the Flatpak](https://github.com/ChicoState/prismaticlauncher/releases/download/flatpak-preview-0.1.0/PrismaticLauncher-x86_64.flatpak).
+
+```bash
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.kde.Platform//6.10
+flatpak install --user ./PrismaticLauncher-x86_64.flatpak
+flatpak run io.github.ChicoState.PrismaticLauncher
+```
+
+If Stardew Valley is in a custom game library, grant the Flatpak read access to the game folder, then select it in the launcher settings. [Flatpak game folder setup](packaging/flatpak/README.md#build-and-install).
+
+### Debian package (.deb)
+
+Open a terminal in the directory where you saved the package. [Download the .deb](https://github.com/ChicoState/prismaticlauncher/releases/download/flatpak-preview-0.1.0/prismatic-launcher_0.1.0_amd64.deb).
+
+```bash
+sudo apt install ./prismatic-launcher_0.1.0_amd64.deb
+prismatic-launch
+```
 
 ## Features
 
