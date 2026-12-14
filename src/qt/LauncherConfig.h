@@ -26,8 +26,17 @@ class LauncherConfig {
     /// @brief Persists Dark Mode and restores the previous value on write failure.
     /// @return True on successful sync, or false on failure.
     bool saveDarkModeEnabled(bool enabled);
+    /// @brief Reads the user-saved Nexus API key, or returns empty when it is unavailable.
+    [[nodiscard]] QString savedNexusApiKey() const;
+    /// @brief Returns the saved Nexus API key or falls back to a valid NEXUS_API_KEY value.
+    [[nodiscard]] QString nexusApiKey() const;
+    /// @brief Saves a trimmed key beside the settings file or removes it for blank input.
+    /// @return True when saved or cleared, or false for invalid input or a filesystem error.
+    bool saveNexusApiKey(const QString& apiKey);
     static QString expandHome(const QString& path);
 
    private:
+    /// @brief Returns the path used for the separate Nexus API key file.
+    [[nodiscard]] QString nexusApiKeyFilePath() const;
     QString filePath_;
 };

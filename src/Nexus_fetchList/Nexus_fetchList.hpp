@@ -66,6 +66,9 @@ public:
     explicit NexusModClient(QString apiKey, QObject* parent = nullptr,
                             QNetworkAccessManager* networkManager = nullptr);
 
+    /// @brief Replaces the credential for subsequent requests.
+    void setApiKey(QString apiKey);
+
     // Fetches the legacy API's ten most recently updated Stardew Valley mods.
     // The period-based updated.json endpoint returns only IDs and timestamps;
     // this endpoint returns the complete summaries required by NexusModSummary.

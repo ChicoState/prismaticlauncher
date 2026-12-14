@@ -1,9 +1,5 @@
-#include "ModBrowser.h"
-#include "NexusPage.h"
-#include "../TestNexusNetwork.h"
-
-#include <QFile>
 #include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12,7 +8,13 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QtTest>
+
+#include "../TestNexusNetwork.h"
+#include "LauncherConfig.h"
+#include "ModBrowser.h"
+#include "NexusPage.h"
 
 class ModPaginationTests : public QObject {
     Q_OBJECT
@@ -23,9 +25,13 @@ private slots:
         qApp->setStyle("Fusion");
         qApp->setStyleSheet(style.readAll());
     }
+
+    /// @brief Retains the current results on a page error and allows the user to retry.
     void pagedBrowsingKeepsResultsOnFailure() {
-        qputenv("NEXUS_API_KEY", "fixture-key");
-        const auto restoreKey = qScopeGuard([] { qunsetenv("NEXUS_API_KEY"); });
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        QVERIFY(config.saveNexusApiKey("fixture-key"));
         FixtureNetwork network;
         auto response = [](int offset, int size, int total) {
             QJsonArray nodes;
@@ -37,7 +43,7 @@ private slots:
                 {"nodes", nodes}, {"totalCount", total}}}}}}).toJson();
         };
         network.responses.append({response(0, 50, 105)});
-        NexusPage page(nullptr, true, &network);
+        NexusPage page(config, nullptr, true, &network);
         page.resize(820, 600);
         page.show();
         auto* browser = page.findChild<ModBrowser*>();
@@ -128,6 +134,65 @@ private slots:
         QVERIFY(!download->isEnabled());
     }
 
+    /// @brief Uses a saved key on subsequent list and details requests and falls back on removal.
+    void browsingUsesCurrentSavedKeyAndEnvironmentFallback() {
+        const auto previousKey = qgetenv("NEXUS_API_KEY");
+        const auto restoreKey = qScopeGuard([previousKey] {
+            if (previousKey.isNull())
+                qunsetenv("NEXUS_API_KEY");
+            else
+                qputenv("NEXUS_API_KEY", previousKey);
+        });
+        const QByteArray environmentKey("environment-fixture-key");
+        QVERIFY(qputenv("NEXUS_API_KEY", environmentKey));
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        LauncherConfig config(temp.filePath("launcher.ini"));
+        FixtureNetwork network;
+        NexusPage page(config, nullptr, true, &network);
+        auto* list = page.findChild<QListWidget*>("modList");
+        auto* description = page.findChild<QLabel*>("modDescription");
+        auto* refresh = page.findChild<QPushButton*>("modRefresh");
+        auto* status = page.findChild<QLabel*>("modListStatus");
+        auto* detailStatus = page.findChild<QLabel*>("modDetailStatus");
+        QVERIFY(list && description && refresh && status && detailStatus);
+
+        const QByteArray pageResponse =
+            R"({"data":{"mods":{"totalCount":1,"nodes":[{"modId":1,"name":"Fixture mod"}]}}})";
+        network.responses.append({pageResponse});
+        page.fetchMods();
+        QTRY_COMPARE(list->count(), 1);
+        QCOMPARE(network.requests.size(), 1);
+        QCOMPARE(network.requests.last().rawHeader("apikey"), environmentKey);
+
+        QVERIFY(config.saveNexusApiKey("  saved-fixture-key  "));
+        network.responses.append({pageResponse});
+        refresh->click();
+        QTRY_VERIFY(refresh->isEnabled());
+        QCOMPARE(network.requests.size(), 2);
+        QCOMPARE(network.requests.last().rawHeader("apikey"), QByteArray("saved-fixture-key"));
+
+        QVERIFY(config.saveNexusApiKey("updated-fixture-key"));
+        network.responses.append({R"({"mod_id":1,"name":"Fixture mod","description":"Details"})"});
+        list->setCurrentRow(0);
+        QTRY_COMPARE(description->text(), QString("Details"));
+        QCOMPARE(network.requests.size(), 3);
+        QCOMPARE(network.requests.last().rawHeader("apikey"), QByteArray("updated-fixture-key"));
+
+        QVERIFY(config.saveNexusApiKey({}));
+        network.responses.append({pageResponse});
+        refresh->click();
+        QTRY_VERIFY(refresh->isEnabled());
+        QCOMPARE(network.requests.size(), 4);
+        QCOMPARE(network.requests.last().rawHeader("apikey"), environmentKey);
+
+        QVERIFY(qunsetenv("NEXUS_API_KEY"));
+        refresh->click();
+        QTRY_VERIFY(status->text().contains("Settings"));
+        list->setCurrentRow(0);
+        QTRY_VERIFY(detailStatus->text().contains("Settings"));
+        QCOMPARE(network.requests.size(), 4);
+    }
 };
 
 QTEST_MAIN(ModPaginationTests)

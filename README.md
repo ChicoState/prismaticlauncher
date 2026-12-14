@@ -155,9 +155,11 @@ Select an installed mod to enable or disable it in the opened instance. Its file
 
 ### Browse Nexus Mods
 
-Set `NEXUS_API_KEY` in the launcher's environment and select **Browse Nexus mods** in the library. Select a mod to see its author, version, endorsements, summary, and details. **Open download page** takes you to the mod's Files tab.
+For personal use and testing, get a personal key from your [Nexus Mods API Access page](https://www.nexusmods.com/users/myaccount?tab=api). Open **Settings → Nexus Mods**, enter the key, and select **Save API key**. Open **Browse Nexus mods** in the library or **Browse Nexus** in an instance's Mods tab. If the browser is already open, select **Refresh** to use the saved key.
 
-The list shows 50 mods per page, sorted by latest update. Use **Previous** and **Next** to page through results, **Refresh** to return to the first page, or **Back to library** to return to your instances. The filter applies to the current page. Requests run asynchronously, with status messages for loading, empty results, and errors. The key stays in memory. Restart the launcher after changing it.
+The launcher stores the key unencrypted in a file beside its settings. Save the field empty to remove the saved key. When no key is saved, the desktop browser uses `NEXUS_API_KEY` from the launcher's environment if set.
+
+The list shows 50 mods per page, sorted by latest update. Use **Previous** and **Next** to page through results, **Refresh** to return to the first page, or **Back to library** to return to your instances. The filter applies to the current page. Select a mod to see its author, version, endorsements, summary, and details. **Open download page** takes you to the mod's Files tab.
 
 <details>
 <summary>Run the read-only Nexus Mods probe</summary>

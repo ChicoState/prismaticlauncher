@@ -34,7 +34,7 @@ InstanceWindow::InstanceWindow(const QString& name, bool modded, LauncherConfig*
     modTabs_ = new QTabWidget(ui_->modsPage);
     modTabs_->setObjectName("modViews");
     installedMods_ = new ModInstallPage(config_, modTabs_);
-    mods_ = new NexusPage(modTabs_, false);
+    mods_ = new NexusPage(*config_, modTabs_, false);
     modTabs_->addTab(installedMods_, "Installed");
     modTabs_->addTab(mods_, "Browse Nexus");
     ui_->modsLayout->addWidget(modTabs_);

@@ -5,14 +5,14 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "LauncherConfig.h"
 #include "ModBrowser.h"
 
-NexusPage::NexusPage(QWidget* parent, bool showBack, QNetworkAccessManager* networkManager)
-    : QWidget(parent) {
+NexusPage::NexusPage(const LauncherConfig& config, QWidget* parent, bool showBack,
+                     QNetworkAccessManager* networkManager)
+    : QWidget(parent), config_(config) {
     setObjectName("nexusPage");
-    const auto apiKey = qEnvironmentVariable("NEXUS_API_KEY");
-    const bool missingKey = apiKey.trimmed().isEmpty();
-    client_ = new NexusModClient(apiKey, this, networkManager);
+    client_ = new NexusModClient({}, this, networkManager);
     client_->setObjectName("nexusListClient");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -46,37 +46,30 @@ NexusPage::NexusPage(QWidget* parent, bool showBack, QNetworkAccessManager* netw
         browser_->setMods(page.mods);
         updatePagination();
     });
-    connect(
-        client_, &NexusModClient::requestFailed, this,
-        [this, missingKey](const NexusApiError& error) {
-            loading_ = false;
-            QString message;
-            if (missingKey && error.httpStatus == 0) {
-                message = "Set NEXUS_API_KEY in the launcher's environment, then restart the launcher.";
-            } else if (error.httpStatus >= 400) {
-                message = QString("Unable to load mod page (HTTP %1). Check your API key or retry.")
-                              .arg(error.httpStatus);
-            } else {
-                message = error.message + " Check your connection and API key, then retry.";
-            }
-            if (hasPage_) browser_->setPageError(message + " Your current page is still available.");
-            else browser_->setListError(message);
-            updatePagination();
-        });
+    connect(client_, &NexusModClient::requestFailed, this, [this](const NexusApiError& error) {
+        if (error.httpStatus >= 400) {
+            showPageError(tr("Unable to load mod page (HTTP %1). Check your API key or retry.")
+                              .arg(error.httpStatus));
+        } else {
+            showPageError(error.message + tr(" Check your connection and API key, then retry."));
+        }
+    });
     connect(browser_, &ModBrowser::modSelected, browser_,
-            [browser = browser_, apiKey, networkManager,
+            [this, browser = browser_, networkManager,
              detailsClient = QPointer<NexusModClient>()](qint64 id) mutable {
                 // A new selection or refresh cancels the previous detail request.
                 auto* previousDetails = detailsClient.data();
                 detailsClient.clear();
                 delete previousDetails;
                 if (id <= 0) return;
+                const auto apiKey = config_.nexusApiKey();
                 detailsClient = new NexusModClient(apiKey, browser, networkManager);
                 connect(detailsClient, &NexusModClient::modDetailsFetched, browser,
                         &ModBrowser::setModDetails);
                 connect(detailsClient, &NexusModClient::requestFailed, browser,
-                        [browser](const NexusApiError& error) {
-                            browser->setDetailsError(error.message);
+                        [browser, missingKey = apiKey.isEmpty()](const NexusApiError& error) {
+                            browser->setDetailsError(missingKey ? missingApiKeyMessage()
+                                                                : error.message);
                         });
                 detailsClient->fetchModDetails(id);
             });
@@ -88,12 +81,32 @@ void NexusPage::fetchMods() {
 
 void NexusPage::requestPage(int offset) {
     if (loading_) return;
+    const auto apiKey = config_.nexusApiKey();
+    client_->setApiKey(apiKey);
+    if (apiKey.isEmpty()) {
+        showPageError(missingApiKeyMessage());
+        return;
+    }
     loading_ = true;
     requestedOffset_ = offset;
     if (hasPage_) browser_->beginPageLoading();
     else browser_->beginLoading();
     updatePagination();
     client_->fetchModPage(offset);
+}
+
+void NexusPage::showPageError(const QString& message) {
+    loading_ = false;
+    if (hasPage_) {
+        browser_->setPageError(message + tr(" Your current page is still available."));
+    } else {
+        browser_->setListError(message);
+    }
+    updatePagination();
+}
+
+QString NexusPage::missingApiKeyMessage() {
+    return tr("Add a Nexus API key in Settings, then select Refresh.");
 }
 
 void NexusPage::updatePagination() {

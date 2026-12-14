@@ -113,7 +113,7 @@ LauncherWindow::LauncherWindow(const QString& configFile, QWidget* parent)
     auto* pages = new QStackedWidget;
     pages->setObjectName("pages");
     pages->addWidget(library);
-    auto* nexus = new NexusPage;
+    auto* nexus = new NexusPage(config_);
     pages->addWidget(nexus);
     setCentralWidget(pages);
     auto* browse = new QPushButton("Browse Nexus mods", library);
